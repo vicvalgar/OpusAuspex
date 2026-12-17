@@ -19,15 +19,17 @@
         <h1>Explorar empresas</h1>
         <p class="frase">{{ resumen }}</p>
       </div>
-      {% if pendientes %}
       <p class="pendientes">
-        {% if filtros.sin_evaluar %}
-        <a class="enlace" href="{{ enlace_sin_evaluar }}">Ver solo las evaluadas</a>
-        {% else %}
-        <a class="enlace" href="{{ enlace_sin_evaluar }}">Ver las {{ pendientes }} sin evaluar</a>
+        {% if pendientes %}
+          {% if filtros.sin_evaluar %}
+          <a class="enlace" href="{{ enlace_sin_evaluar }}">Ver solo las evaluadas</a>
+          {% else %}
+          <a class="enlace" href="{{ enlace_sin_evaluar }}">Ver las {{ pendientes }} sin evaluar</a>
+          {% endif %}
+          ·
         {% endif %}
+        <a class="enlace" href="/preferencias">Preferencias de búsqueda</a>
       </p>
-      {% endif %}
     </div>
 
     {% if aviso_vencidos or aviso_gasto or aviso_recordatorios %}

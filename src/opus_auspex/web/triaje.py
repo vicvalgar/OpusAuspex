@@ -276,40 +276,75 @@ def _sql_oferta_remoto(alias: str) -> str:
     return f"({es_remoto_puro} OR {es_hibrido_local})"
 
 
-def _sql_oferta_datos(alias: str) -> str:
-    """Predicado SQL: la oferta encaja en roles de Datos (Analista, Científico, Arquitecto, BI).
+def _tokens_perfil_desde_config() -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
+    """Lee señales positivas, términos de descarte y seniority excluido desde `criterios.yaml`."""
+    try:
+        from opus_auspex import config
+        from opus_auspex.tools.texto import sin_acentos
 
-    Evita falsos positivos como `mobile`, `reliability`, `observability`,
-    `embebido` o `data entry`.
-    """
+        perfil = config.cargar_perfil()
+        brutos = (
+            *perfil.senales_datos,
+            *perfil.titulos_validos,
+            *perfil.titulos_relacionados,
+        )
+        positivos: list[str] = []
+        vistas: set[str] = set()
+        for item in brutos:
+            limpio = " ".join(sin_acentos(item).lower().replace("'", " ").split())
+            if len(limpio) >= 2 and limpio not in vistas:
+                vistas.add(limpio)
+                positivos.append(limpio)
+
+        descartar = tuple(
+            " ".join(sin_acentos(d).lower().replace("'", " ").split())
+            for d in perfil.titulos_descartados
+            if len(d.strip()) >= 2
+        )
+        seniority = tuple(
+            " ".join(sin_acentos(s).lower().replace("'", " ").split())
+            for s in perfil.seniority_no_junior
+            if s.strip()
+        )
+        if positivos:
+            return tuple(positivos), descartar, seniority
+    except Exception:
+        pass
+    return (
+        ("data", "datos", "analyst", "analista", "bi", "etl", "analytics", "sql", "python"),
+        ("data entry", "grabacion de datos"),
+        ("senior", "sr", "lead", "principal", "head of", "manager", "director", "jefe", "responsable"),
+    )
+
+
+def _sql_oferta_datos(alias: str) -> str:
+    """Predicado SQL: la oferta encaja con las preferencias laborales de `criterios.yaml`."""
     tit = _sin_tildes_sql(f"{alias}.titulo")
-    # Rodeamos de espacios para reconocer `bi` como palabra completa y no dentro de `mobile`
-    tit_pad = f"(' ' || REPLACE(REPLACE(REPLACE(REPLACE({tit}, '(', ' '), ')', ' '), '/', ' '), '-', ' ') || ' ')"
-    positivo = (
-        f"({alias}.tipo_titulo IN ('Válido', 'Relacionado')"
-        f" OR {tit} LIKE '%data%'"
-        f" OR {tit} LIKE '%datos%'"
-        f" OR {tit} LIKE '%analyst%'"
-        f" OR {tit} LIKE '%analista%'"
-        f" OR {tit} LIKE '%scientist%'"
-        f" OR {tit} LIKE '%cientific%'"
-        f" OR {tit} LIKE '%architect%'"
-        f" OR {tit} LIKE '%arquitect%'"
-        f" OR {tit} LIKE '%power bi%'"
-        f" OR {tit} LIKE '%powerbi%'"
-        f" OR {tit} LIKE '%business intelligence%'"
-        f" OR {tit} LIKE '%analytics%'"
-        f" OR {tit_pad} LIKE '% bi %'"
-        f" OR {tit_pad} LIKE '% etl %')"
-    )
-    exclusion = (
-        f"({tit} NOT LIKE '%data entry%'"
-        f" AND {tit} NOT LIKE '%grabacion de datos%'"
-        f" AND {tit} NOT LIKE '%data center%'"
-        f" AND {tit} NOT LIKE '%datacenter%'"
-        f" AND {tit} NOT LIKE '%proteccion de datos%')"
-    )
-    return f"({positivo} AND {exclusion})"
+    # Rodeamos de espacios para reconocer palabras cortas (`bi`, `ux`, `ui`, `qa`, `etl`) sin falsos positivos
+    tit_pad = f"(' ' || REPLACE(REPLACE(REPLACE(REPLACE(REPLACE({tit}, '(', ' '), ')', ' '), '/', ' '), '-', ' '), ',', ' ') || ' ')"
+    positivos, descartar, _ = _tokens_perfil_desde_config()
+
+    conds_pos = [f"{alias}.tipo_titulo IN ('Válido', 'Relacionado')"]
+    for tok in positivos:
+        if len(tok) <= 3:
+            conds_pos.append(f"{tit_pad} LIKE '% {tok} %'")
+        else:
+            conds_pos.append(f"{tit} LIKE '%{tok}%'")
+
+    positivo = "(" + " OR ".join(conds_pos) + ")"
+
+    conds_neg = [f"{tit} NOT LIKE '%{d}%'" for d in descartar]
+    if "data" in positivos or "datos" in positivos:
+        conds_neg.extend(
+            [
+                f"{tit} NOT LIKE '%data center%'",
+                f"{tit} NOT LIKE '%datacenter%'",
+                f"{tit} NOT LIKE '%proteccion de datos%'",
+            ]
+        )
+    if not conds_neg:
+        return positivo
+    return f"({positivo} AND ({' AND '.join(conds_neg)}))"
 
 
 def _sql_partes_entrada(alias: str) -> tuple[str, str, str, str]:
@@ -323,37 +358,45 @@ def _sql_partes_entrada(alias: str) -> tuple[str, str, str, str]:
 
 
 def _sql_exclusion_entrada(tit: str, tit_pad: str, desc: str) -> str:
-    """Exclusiones comunes para prácticas y primer empleo (senior, PhD, 2+ años)."""
-    return (
-        f"({tit} NOT LIKE '%data entry%'"
-        f" AND {tit} NOT LIKE '%grabacion de datos%'"
-        f" AND {tit_pad} NOT LIKE '% senior %'"
-        f" AND {tit_pad} NOT LIKE '% sr %'"
-        f" AND {tit_pad} NOT LIKE '% lead %'"
-        f" AND {tit_pad} NOT LIKE '% staff %'"
-        f" AND {tit_pad} NOT LIKE '% principal %'"
-        f" AND {tit_pad} NOT LIKE '% manager %'"
-        f" AND {tit_pad} NOT LIKE '% head %'"
-        f" AND {tit_pad} NOT LIKE '% director %'"
-        f" AND {tit_pad} NOT LIKE '% phd %'"
-        f" AND {tit_pad} NOT LIKE '% ph d %'"
-        f" AND {desc} NOT LIKE '%2+ years%'"
-        f" AND {desc} NOT LIKE '%3+ years%'"
-        f" AND {desc} NOT LIKE '%4+ years%'"
-        f" AND {desc} NOT LIKE '%5+ years%'"
-        f" AND {desc} NOT LIKE '%2-4 years%'"
-        f" AND {desc} NOT LIKE '%2–4 years%'"
-        f" AND {desc} NOT LIKE '%3-5 years%'"
-        f" AND {desc} NOT LIKE '%3–5 years%'"
-        f" AND {desc} NOT LIKE '%at least 2 years%'"
-        f" AND {desc} NOT LIKE '%minimum 2 years%'"
-        f" AND {desc} NOT LIKE '%2+ anos%'"
-        f" AND {desc} NOT LIKE '%3+ anos%'"
-        f" AND {desc} NOT LIKE '%2-4 anos%'"
-        f" AND {desc} NOT LIKE '%2–4 anos%'"
-        f" AND {desc} NOT LIKE '%minimo 2 anos%'"
-        f" AND {desc} NOT LIKE '%al menos 2 anos%')"
-    )
+    """Exclusiones comunes para prácticas y primer empleo (senior, PhD, 2+ años).
+
+    Si el usuario configuró `nivel_buscado = todos` (`seniority_no_junior` vacío),
+    no se excluyen ofertas por seniority ni por años de experiencia.
+    """
+    _, descartar, seniority = _tokens_perfil_desde_config()
+    conds: list[str] = []
+    if "data entry" in descartar:
+        conds.append(f"{tit} NOT LIKE '%data entry%'")
+    if "grabacion de datos" in descartar:
+        conds.append(f"{tit} NOT LIKE '%grabacion de datos%'")
+
+    if seniority:
+        tokens_senior = list(dict.fromkeys([*seniority, "sr", "staff", "head", "phd", "ph d"]))
+        conds.extend(f"{tit_pad} NOT LIKE '% {tok} %'" for tok in tokens_senior)
+        conds.extend(
+            [
+                f"{desc} NOT LIKE '%2+ years%'",
+                f"{desc} NOT LIKE '%3+ years%'",
+                f"{desc} NOT LIKE '%4+ years%'",
+                f"{desc} NOT LIKE '%5+ years%'",
+                f"{desc} NOT LIKE '%2-4 years%'",
+                f"{desc} NOT LIKE '%2–4 years%'",
+                f"{desc} NOT LIKE '%3-5 years%'",
+                f"{desc} NOT LIKE '%3–5 years%'",
+                f"{desc} NOT LIKE '%at least 2 years%'",
+                f"{desc} NOT LIKE '%minimum 2 years%'",
+                f"{desc} NOT LIKE '%2+ anos%'",
+                f"{desc} NOT LIKE '%3+ anos%'",
+                f"{desc} NOT LIKE '%2-4 anos%'",
+                f"{desc} NOT LIKE '%2–4 anos%'",
+                f"{desc} NOT LIKE '%minimo 2 anos%'",
+                f"{desc} NOT LIKE '%al menos 2 anos%'",
+            ]
+        )
+
+    if not conds:
+        return "1=1"
+    return "(" + " AND ".join(conds) + ")"
 
 
 def _sql_positivo_practicas(alias: str, tit: str, tit_limpio: str, tit_pad: str, desc: str) -> str:
@@ -384,16 +427,6 @@ def _sql_oferta_practicas(alias: str) -> str:
     positivo = _sql_positivo_practicas(alias, tit, tit_limpio, tit_pad, desc)
     exclusion = _sql_exclusion_entrada(tit, tit_pad, desc)
     return f"({positivo} AND {exclusion})"
-
-
-def _sql_oferta_sin_senior(alias: str) -> str:
-    """Predicado SQL: oferta que no exige perfil senior/lead/PhD ni 2+ años.
-
-    Paso intermedio entre 'Primer empleo' (que exige etiqueta explícita) y
-    todas las ofertas: muchas vacantes de entrada no incluyen 'Junior' en el título.
-    """
-    tit, _, tit_pad, desc = _sql_partes_entrada(alias)
-    return f"({alias}.id IS NOT NULL AND {_sql_exclusion_entrada(tit, tit_pad, desc)})"
 
 
 def _sql_oferta_primer_empleo(alias: str) -> str:
@@ -590,13 +623,16 @@ def construir_condiciones_triaje(
     if predicados_lugar:
         condiciones.append("(" + " OR ".join(predicados_lugar) + ")")
 
-    # Filtro por roles de datos: si hay oferta, mira la oferta; el sector solo aplica sin oferta
+    # Filtro por perfil laboral configurado: si hay oferta mira la oferta; sin oferta mira sector/subsector
     if filtro_datos:
-        empresa_datos = (
-            f"({sector_norm} LIKE '%datos%' OR {sector_norm} LIKE '%data%'"
-            f" OR {sector_norm} LIKE '%analytics%' OR {sector_norm} LIKE '%inteligencia artificial%'"
-            f" OR {subsector_norm} LIKE '%datos%' OR {subsector_norm} LIKE '%data%')"
-        )
+        positivos, _, _ = _tokens_perfil_desde_config()
+        senales_sector = list(dict.fromkeys([*positivos[:12], "datos", "data", "analytics", "inteligencia artificial", "tecnolog", "software"]))
+        conds_sector = [
+            f"{sector_norm} LIKE '%{s}%' OR {subsector_norm} LIKE '%{s}%'"
+            for s in senales_sector
+            if len(s) >= 3
+        ]
+        empresa_datos = "(" + " OR ".join(conds_sector) + ")"
         condiciones.append(f"({_sql_oferta_datos('mo')} OR (mo.id IS NULL AND {empresa_datos}))")
 
     # Filtro prácticas puras vs primer empleo (prácticas + junior) vs sin senior

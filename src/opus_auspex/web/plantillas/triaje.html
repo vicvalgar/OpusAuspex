@@ -27,27 +27,27 @@
           <div class="triaje-filtros-grupo">
             <a href="/triaje?datos=1&primer_empleo=1&sevilla=1&remoto=1&con_oferta=1"
                class="triaje-preset-pill {% if preset_primer_empleo %}activa-preset{% endif %}"
-               title="Prácticas y puestos junior de datos activos en Sevilla o Remoto">
+               title="Prácticas y puestos junior de tu perfil en tu ámbito o Remoto">
               Mi Primer Empleo <span class="triaje-preset-count">{{ conteos_presets.primer_empleo if conteos_presets else 0 }}</span>
             </a>
             <a href="/triaje?datos=1&sin_senior=1&sevilla=1&remoto=1&con_oferta=1"
                class="triaje-preset-pill {% if preset_sin_senior %}activa-preset{% endif %}"
-               title="Ofertas de datos en Sevilla o Remoto sin requisito senior">
+               title="Ofertas de tu perfil en tu ámbito o Remoto sin requisito senior">
               Sin senior <span class="triaje-preset-count">{{ conteos_presets.sin_senior if conteos_presets else 0 }}</span>
             </a>
             <a href="/triaje?sevilla=1&datos=1"
                class="triaje-preset-pill {% if preset_sevilla %}activa-preset{% endif %}"
-               title="Empresas tecnológicas y de datos en tu ámbito local">
+               title="Empresas compatibles en tu ámbito local (incluye prospección)">
               Prospección local <span class="triaje-preset-count">{{ conteos_presets.prospeccion_sevilla if conteos_presets else 0 }}</span>
             </a>
           </div>
 
-          <p class="triaje-filtros-titulo">Ajustar filtros</p>
+          <p class="triaje-filtros-titulo">Ajustar filtros (<a href="/preferencias">editar perfil</a>)</p>
           <div class="triaje-filtros-grupo">
             <a href="{{ url_filtro(sevilla=not filtro_sevilla) }}" class="triaje-filtro-pill {% if filtro_sevilla %}activa{% endif %}">Mi ámbito</a>
             <a href="{{ url_filtro(remoto=not filtro_remoto) }}" class="triaje-filtro-pill {% if filtro_remoto %}activa{% endif %}">Remoto</a>
             <a href="{{ url_filtro(europa=not filtro_europa) }}" class="triaje-filtro-pill {% if filtro_europa %}activa{% endif %}">Europa (verano)</a>
-            <a href="{{ url_filtro(datos=not filtro_datos) }}" class="triaje-filtro-pill {% if filtro_datos %}activa{% endif %}">Datos / BI / IA</a>
+            <a href="{{ url_filtro(datos=not filtro_datos) }}" class="triaje-filtro-pill {% if filtro_datos %}activa{% endif %}" title="Filtra por los roles y palabras clave de tus Preferencias">Mi perfil</a>
             <a href="{{ url_filtro(practicas=not filtro_practicas, primer_empleo=False if not filtro_practicas else filtro_primer_empleo, sin_senior=False if not filtro_practicas else filtro_sin_senior) }}" class="triaje-filtro-pill {% if filtro_practicas %}activa{% endif %}">Prácticas / Beca</a>
             <a href="{{ url_filtro(primer_empleo=not filtro_primer_empleo, practicas=False if not filtro_primer_empleo else filtro_practicas, sin_senior=False if not filtro_primer_empleo else filtro_sin_senior) }}" class="triaje-filtro-pill {% if filtro_primer_empleo %}activa{% endif %}">Primer empleo (+Jr)</a>
             <a href="{{ url_filtro(sin_senior=not filtro_sin_senior, practicas=False if not filtro_sin_senior else filtro_practicas, primer_empleo=False if not filtro_sin_senior else filtro_primer_empleo) }}" class="triaje-filtro-pill {% if filtro_sin_senior %}activa{% endif %}">Sin senior</a>

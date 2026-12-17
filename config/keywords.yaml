@@ -164,3 +164,53 @@ categorias:
         alias: [Alemán, German, Deutsch]
       - nombre: Francés
         alias: [Francés, French]
+
+  - id: desarrollo_software
+    nombre: Desarrollo de software
+    keywords:
+      - nombre: TypeScript
+        alias: [TypeScript]
+      - nombre: JavaScript
+        alias: [JavaScript, ECMAScript]
+      - nombre: React
+        alias: [React, ReactJS, React.js]
+      - nombre: Node.js
+        alias: [Node.js, NodeJS]
+      - nombre: Java
+        alias: [Java]
+      - nombre: C# / .NET
+        alias: ["C#", ".NET", ASP.NET]
+      - nombre: FastAPI
+        alias: [FastAPI]
+      - nombre: Django
+        alias: [Django]
+      - nombre: Spring Boot
+        alias: [Spring Boot, Spring]
+
+  - id: cloud_ciberseguridad
+    nombre: Cloud, DevOps y ciberseguridad
+    keywords:
+      - nombre: Kubernetes
+        alias: [Kubernetes, K8s]
+      - nombre: Terraform
+        alias: [Terraform, IaC]
+      - nombre: Ciberseguridad
+        alias: [Ciberseguridad, Cybersecurity, pentesting, SOC]
+      - nombre: Redes
+        alias: [TCP/IP, DNS, Firewall, VPN, redes]
+
+  - id: producto_marketing_diseno
+    nombre: Producto, marketing y diseño
+    keywords:
+      - nombre: Product Management
+        alias: [Product Management, Product Manager, Product Owner, roadmap]
+      - nombre: Figma
+        alias: [Figma]
+      - nombre: SEO / SEM
+        alias: [SEO, SEM, Google Ads]
+      - nombre: Google Analytics
+        alias: [Google Analytics, GA4]
+      - nombre: CRM
+        alias: [CRM, HubSpot]
+      - nombre: Salesforce
+        alias: [Salesforce]

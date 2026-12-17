@@ -36,11 +36,11 @@ UBICACION_DEFECTO = "Spain"
 TIMEOUT_MINIMO_SEG = 60.0
 
 #: Consultas por defecto `(queryParams, modalidad_defecto)` enfocadas en
-#: prácticas y entrada en Sevilla + remoto en España.
+#: entrada y remoto en España (cuando no se pasan `palabras` personalizadas).
 CONSULTAS_DEFECTO: tuple[tuple[dict[str, Any], str], ...] = (
     ({"q": "Data Analyst Intern", "location": "Spain", "page": 1}, ""),
-    ({"q": "Becario Datos", "location": "Seville, Andalusia, Spain", "page": 1}, ""),
-    ({"q": "Junior Data Analyst", "location": "Seville, Andalusia, Spain", "page": 1}, ""),
+    ({"q": "Becario Datos", "location": "Spain", "page": 1}, ""),
+    ({"q": "Junior Data Analyst", "location": "Spain", "page": 1}, ""),
     ({"q": "Junior Data Analyst", "location": "Spain", "page": 1, "remote": "remote"}, "Remoto"),
 )
 
@@ -54,6 +54,7 @@ def run(
     politica: Politica,
     conexion: sqlite3.Connection | None = None,
     palabras: Sequence[str] = (),
+    consultas_busqueda: Sequence[str] = (),
     ubicacion: str | None = None,
     api_key: str | None = None,
     cliente: httpx.Client | None = None,
@@ -99,9 +100,28 @@ def run(
     limitador = limitador or limitador_desde_politica(politica, esperar=esperar)
 
     try:
+        consultas = CONSULTAS_DEFECTO
+        terminos_consulta = [t.strip() for t in consultas_busqueda if t and t.strip()]
+        if terminos_consulta:
+            loc = ubicacion_explicita or UBICACION_DEFECTO
+            consultas = tuple(
+                ({"q": termino, "location": loc, "page": 1}, "")
+                for termino in terminos_consulta[:4]
+            ) + (
+                (
+                    {
+                        "q": terminos_consulta[0],
+                        "location": UBICACION_DEFECTO,
+                        "page": 1,
+                        "remote": "remote",
+                    },
+                    "Remoto",
+                ),
+            )
+
         ofertas: list[Oferta] = []
         urls_vistas: set[str] = set()
-        for consulta, modalidad_defecto in CONSULTAS_DEFECTO:
+        for consulta, modalidad_defecto in consultas:
             query_params = dict(consulta)
             if ubicacion_explicita is not None:
                 query_params["location"] = ubicacion_explicita

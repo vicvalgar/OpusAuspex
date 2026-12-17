@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Preferencias laborales · OpusAuspex</title>
+  <link rel="stylesheet" href="/estatico/estilos.css">
+</head>
+<body>
+  <a class="salto" href="#formulario-preferencias">Ir al formulario</a>
+  {% set pagina_activa = "preferencias" %}
+  {% include "_nav.html" %}
+
+  <header class="cabecera">
+    <div class="cabecera-fila">
+      <div>
+        <h1>Preferencias laborales</h1>
+        <p class="frase">
+          Adapta OpusAuspex a tu profesión, nivel de experiencia y provincias en España.
+          Todo se guarda en <code>config/criterios.yaml</code> (versión {{ vista.version_criterios }}).
+        </p>
+      </div>
+    </div>
+
+    {% if guardado %}
+    <p class="aviso aviso-ok" role="status">
+      Preferencias guardadas (criterios versión {{ vista.version_criterios }}). Los filtros de búsqueda, triaje y evaluación ya usan tu nuevo perfil.
+    </p>
+    {% endif %}
+    {% if error %}
+    <p class="aviso aviso-excluida" role="alert">{{ error }}</p>
+    {% endif %}
+  </header>
+
+  <main class="contenedor-ancho">
+    <section class="panel" aria-labelledby="titulo-plantillas">
+      <h2 id="titulo-plantillas">Plantillas rápidas de perfil</h2>
+      <p class="frase" style="margin-bottom: 12px;">
+        Elige una plantilla para rellenar los puestos y palabras clave al instante, y luego ajústala a tu gusto abajo.
+      </p>
+      <div class="chips-rapidos">
+        {% for pid, pdatos in plantillas_perfil.items() %}
+        <button type="button" class="chip-filtro" onclick="aplicarPlantilla('{{ pid }}')">
+          {{ pdatos.etiqueta }}
+        </button>
+        {% endfor %}
+      </div>
+    </section>
+
+    <form id="formulario-preferencias" class="panel" style="margin-top: 18px;" method="post" action="/preferencias">
+      <h2>Tu puesto y experiencia</h2>
+
+      <div class="formulario" style="max-width: none; border: 0; box-shadow: none; padding: 8px 0 0;">
+        <label for="pref-nivel">Nivel de experiencia que buscas</label>
+        <select id="pref-nivel" name="nivel_buscado">
+          {% for clave, etiqueta in niveles %}
+          <option value="{{ clave }}"{% if vista.nivel_buscado == clave %} selected{% endif %}>{{ etiqueta }}</option>
+          {% endfor %}
+        </select>
+
+        <label for="pref-validos">Puestos objetivo (separados por comas)</label>
+        <textarea id="pref-validos" name="validos" rows="2" required>{{ vista.validos_texto }}</textarea>
+
+        <label for="pref-relacionados">Puestos relacionados válidos (menos peso)</label>
+        <textarea id="pref-relacionados" name="relacionados" rows="2">{{ vista.relacionados_texto }}</textarea>
+
+        <label for="pref-senales">Palabras clave en el título (señales de encaje)</label>
+        <textarea id="pref-senales" name="senales" rows="2" required>{{ vista.senales_texto }}</textarea>
+
+        <label for="pref-funciones">Habilidades o herramientas en la descripción</label>
+        <textarea id="pref-funciones" name="funciones" rows="2">{{ vista.funciones_texto }}</textarea>
+
+        <label for="pref-descartar">Títulos o roles a descartar automáticamente</label>
+        <input id="pref-descartar" type="text" name="descartar" value="{{ vista.descartar_texto }}"
+               placeholder="Ej: data entry, comercial, soporte">
+      </div>
+
+      <h2 style="margin-top: 24px;">Ubicación en España y condiciones</h2>
+
+      <div class="formulario" style="max-width: none; border: 0; box-shadow: none; padding: 8px 0 0;">
+        <label for="pref-origen">Tu ciudad o localidad de referencia</label>
+        <input id="pref-origen" type="text" name="origen" value="{{ vista.origen }}" required placeholder="Ej: Madrid, Barcelona, Valencia, Sevilla...">
+
+        <label>Provincias donde aceptas ofertas presenciales / híbridas (el remoto siempre pasa)</label>
+        <div class="pref-provincias-grid">
+          {% for prov in vista.provincias_disponibles %}
+          <label class="pref-provincia-item">
+            <input type="checkbox" name="ambitos" value="{{ prov }}"{% if prov in vista.ambitos %} checked{% endif %}>
+            <span>{{ prov }}</span>
+          </label>
+          {% endfor %}
+        </div>
+
+        <div class="pref-fila-numeros">
+          <div class="campo">
+            <label for="pref-corte">Trayecto cómodo máximo (min)</label>
+            <input id="pref-corte" type="number" name="corte_dentro_min" min="10" max="120" value="{{ vista.corte_dentro_min }}" required>
+          </div>
+          <div class="campo">
+            <label for="pref-max">Fuera de rango a partir de (min)</label>
+            <input id="pref-max" type="number" name="max_desplazamiento_min" min="15" max="180" value="{{ vista.max_desplazamiento_min }}" required>
+          </div>
+          <div class="campo">
+            <label for="pref-salario">Salario mínimo orientativo (€/mes bruto)</label>
+            <input id="pref-salario" type="number" name="salario_minimo" min="0" step="50" value="{{ vista.salario_minimo }}">
+          </div>
+        </div>
+
+        <label class="casilla" for="pref-extranjero" style="display: flex; align-items: center; gap: 8px; margin-top: 10px; font-weight: 400; color: var(--tinta);">
+          <input id="pref-extranjero" type="checkbox" name="extranjero_permitido" value="1"{% if vista.extranjero_permitido %} checked{% endif %} style="width: auto;">
+          Incluir ofertas de verano / prácticas en Europa (extranjero)
+        </label>
+
+        <div class="acciones" style="margin-top: 18px;">
+          <button class="boton" type="submit">Guardar preferencias</button>
+          <a class="enlace" href="/">Volver a Explorar</a>
+        </div>
+      </div>
+    </form>
+  </main>
+
+  <script>
+    (function () {
+      var plantillas = {{ plantillas_json|safe }};
+      window.aplicarPlantilla = function (id) {
+        var p = plantillas[id];
+        if (!p) return;
+        document.getElementById("pref-validos").value = p.validos.join(", ");
+        document.getElementById("pref-relacionados").value = p.relacionados.join(", ");
+        document.getElementById("pref-senales").value = p.senales.join(", ");
+        document.getElementById("pref-funciones").value = p.funciones.join(", ");
+        document.getElementById("pref-descartar").value = p.descartar.join(", ");
+      };
+    })();
+  </script>
+</body>
+</html>

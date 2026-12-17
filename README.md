@@ -1,6 +1,6 @@
 # OpusAuspex — Evidence-First Job & Company Research Agent for Spain
 
-> *Auspex* (Latin: observer of omens) + *Opus* (work): a local-first Python & FastAPI assistant that gathers, filters, investigates, and scores companies and junior/internship tech & data roles in **Spain** with **verified literal citations**, deterministic scoring, CV keyword matching, and a distraction-free local web dashboard.
+> *Auspex* (Latin: observer of omens) + *Opus* (work): a local-first Python & FastAPI assistant that gathers, filters, investigates, and scores companies and job offers across **Spain** (Data, Software, Cloud, Product, Design, or any custom profession and experience level) with **verified literal citations**, deterministic scoring, CV keyword matching, and a distraction-free local web dashboard.
 
 **[Leer en español (README.es.md)](README.es.md)**
 
@@ -18,7 +18,8 @@ Most AI job tools hallucinate company details or blindly let an LLM score opport
 ## Features
 
 - **Explore (`/`)**: Search-first company & offer explorer with quick filter chips, band grouping, and a slide-over detail drawer showing every verified source and literal quote.
-- **Triage (`/triaje`)**: Dating-app style card stack with mouse/touch swipe, keyboard shortcuts (`←`, `→`, `↑`, `↓`, `E`), quick presets (`Mi Primer Empleo`, `Sin senior`, `Prospección local`), and optional local GPU summary via Ollama/Nemotron.
+- **Triage (`/triaje`)**: Dating-app style card stack with mouse/touch swipe, keyboard shortcuts (`←`, `→`, `↑`, `↓`, `E`), quick presets adapted to your configured role (`Mi perfil`, `Mi Primer Empleo`, `Sin senior`, `Prospección local`), and optional local GPU summary via Ollama/Nemotron.
+- **Job Preferences (`/preferencias`)**: Configure your target profession from 5 built-in presets (*Data/BI/AI*, *Software Engineering*, *Cloud/DevOps/Cybersecurity*, *Product/Marketing/Business*, *UX/UI Design*) or enter custom titles/keywords, choose your experience level (internships only, entry-level/junior, or all levels including mid/senior), origin city, any of Spain's 52 provinces, commute threshold, and minimum salary—directly from the web UI without editing YAML by hand.
 - **Keywords & CV Matcher (`/keywords`)**: Deterministic keyword extraction from saved job descriptions (zero LLM cost). Upload your CV (`.pdf`, `.docx`, `.txt`, `.md`) or paste it to see which market-demanded skills you already cover and which ones you are missing.
 - **Applications & Weekly Report (`/candidaturas`, `/informe`, `/recordatorios`)**: Track application status, overdue next steps, and recurring job-board check reminders.
 - **Compare & Cost Control (`/comparar`, `/ejecuciones`)**: Side-by-side comparison (2–4 companies) and strict per-company token/request budgets (`config/precios.yaml`) with monthly cost tracking.
@@ -40,7 +41,7 @@ flowchart LR
 ## Quickstart
 
 ```bash
-git clone https://github.com/<your-username>/OpusAuspex.git
+git clone https://github.com/Grimauldus-7/OpusAuspex.git
 cd OpusAuspex
 
 python -m venv .venv
@@ -56,14 +57,14 @@ pytest -q
 python -m opus_auspex web   # Opens http://127.0.0.1:8000
 ```
 
-## Customizing for Your City in Spain
+## Customizing for Your Role & City in Spain
 
-All personal/regional settings live in YAML files—no code changes required:
+All personal/regional settings can be edited either from **`/preferencias` in the web UI** or directly in YAML files—no code changes required:
 
-1. **`config/criterios.yaml`**
+1. **`/preferencias` or `config/criterios.yaml`**
+   - Pick one of the 5 role presets or define your own `puesto.validos`, `puesto.senales_datos`, `puesto.descartar`, and `puesto.seniority_no_junior` (or pick *"Todos los niveles"* to include mid/senior roles).
    - Set `ubicacion.origen` to your city (default: `Madrid`).
-   - Set `desplazamiento.ambito` to your target Spanish provinces (defaults to major Spain hubs: `Madrid`, `Barcelona`, `Valencia`, `Sevilla`, `Málaga`, `Vizcaya`, `Zaragoza`) and adjust `tiempos_por_zona` to match commute times from your area.
-   - Tune `puesto.validos`, `puesto.seniority_no_junior`, and `puntuacion.pesos` to match your target role and seniority.
+   - Check any of Spain's **52 provinces** in `desplazamiento.ambito` (defaults to major hubs: `Madrid`, `Barcelona`, `Valencia`, `Sevilla`, `Málaga`, `Vizcaya`, `Zaragoza`) and adjust `tiempos_por_zona` if needed.
 2. **`config/keywords.yaml`** (or via **`/keywords` in the web UI**)
    - Upload your `.pdf`/`.docx`/`.txt`/`.md` CV directly in `/keywords` to automatically update `mi_cv.tengo`.
 3. **`config/fuentes.yaml`**

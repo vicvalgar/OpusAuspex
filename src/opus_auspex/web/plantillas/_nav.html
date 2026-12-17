@@ -1,6 +1,6 @@
 {# Barra de navegación superior compartida por todo el panel (`docs/06_DISENO_UI.md` v3).
    Destinos principales a la izquierda y acción rápida + menú «Más» a la derecha. #}
-{% set en_mas = pagina_activa in ["comparar", "informe", "recordatorios", "ejecuciones"] %}
+{% set en_mas = pagina_activa in ["comparar", "informe", "recordatorios", "ejecuciones", "preferencias"] %}
 <nav class="barra-superior" aria-label="Navegación principal">
   <div class="barra-superior-interior">
     <div class="nav-principal">
@@ -19,6 +19,7 @@
           <a class="nav-enlace" href="/informe"{% if pagina_activa == "informe" %} aria-current="page"{% endif %}>Informe</a>
           <a class="nav-enlace" href="/recordatorios"{% if pagina_activa == "recordatorios" %} aria-current="page"{% endif %}>Recordatorios</a>
           <a class="nav-enlace" href="/ejecuciones"{% if pagina_activa == "ejecuciones" %} aria-current="page"{% endif %}>Coste</a>
+          <a class="nav-enlace" href="/preferencias"{% if pagina_activa == "preferencias" %} aria-current="page"{% endif %}>Preferencias</a>
         </div>
       </details>
     </div>

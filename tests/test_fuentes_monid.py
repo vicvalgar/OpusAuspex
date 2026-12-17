@@ -108,8 +108,8 @@ def test_monid_respeta_cuatro_consultas_por_defecto_y_location_propia(
     enviados = [json.loads(c.request.content)["input"]["queryParams"] for c in ruta.calls]
     assert enviados == [
         {"q": "Data Analyst Intern", "location": "Spain", "page": 1},
-        {"q": "Becario Datos", "location": "Seville, Andalusia, Spain", "page": 1},
-        {"q": "Junior Data Analyst", "location": "Seville, Andalusia, Spain", "page": 1},
+        {"q": "Becario Datos", "location": "Spain", "page": 1},
+        {"q": "Junior Data Analyst", "location": "Spain", "page": 1},
         {
             "q": "Junior Data Analyst",
             "location": "Spain",

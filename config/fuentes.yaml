@@ -51,7 +51,7 @@ politica:
     - "pagina no encontrada"
     - "no se ha encontrado la página"
     - "no se ha encontrado la pagina"
-  user_agent: "opus-auspex/1.0 (+https://github.com/your-handle/OpusAuspex)"
+  user_agent: "opus-auspex/1.0 (+https://github.com/Grimauldus-7/OpusAuspex)"
 
 oficiales:            # prioridad 1 para reputación y conflictos
   - nombre: BOE / BORME

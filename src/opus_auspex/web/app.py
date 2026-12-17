@@ -46,6 +46,7 @@ Decisiones que vienen de la guía:
 
 from __future__ import annotations
 
+import json
 import socket
 import sqlite3
 import threading
@@ -79,6 +80,7 @@ from . import edicion, exportacion, informe, ranking, triaje
 from . import ejecuciones as ejecuciones_mod
 from . import formularios
 from . import keywords as keywords_web
+from . import preferencias as preferencias_web
 from . import recordatorios as recordatorios_mod
 
 #: Dirección de escucha. Es la única que se usa: el panel es local.
@@ -189,19 +191,26 @@ def crear_app(
     *,
     hoy: date | None = None,
     ruta_keywords: Path | str | None = None,
+    ruta_criterios: Path | str | None = None,
 ) -> FastAPI:
     """Construye la app.
 
     `ruta_db` permite apuntar a una base temporal en pruebas, `hoy` fija el día
-    con el que se calculan los avisos y el informe, y `ruta_keywords` permite
-    usar un catálogo `keywords.yaml` aislado en pruebas. Sin ellos se usan las
-    rutas por defecto y la fecha del sistema.
+    con el que se calculan los avisos y el informe, `ruta_keywords` permite
+    usar un catálogo `keywords.yaml` aislado y `ruta_criterios` un
+    `criterios.yaml` aislado. Sin ellos se usan las rutas por defecto y la fecha
+    del sistema.
     """
     destino = Path(ruta_db) if ruta_db is not None else db.RUTA_POR_DEFECTO
     archivo_keywords = (
         Path(ruta_keywords)
         if ruta_keywords is not None
         else (config.DIR_CONFIG / "keywords.yaml")
+    )
+    archivo_criterios = (
+        Path(ruta_criterios)
+        if ruta_criterios is not None
+        else (config.DIR_CONFIG / "criterios.yaml")
     )
     dia_fijo = hoy
 
@@ -244,10 +253,10 @@ def crear_app(
         umbral de cobertura baja viven en `config/criterios.yaml`, no en el
         código: aquí no se fija ningún número de negocio.
         """
-        criterios = config.cargar_criterios()
+        criterios = config.cargar_criterios(archivo_criterios)
         # Los alias del filtro por ubicación («usa» -> «United States») también
         # son criterios: viven en `config/criterios.yaml` y no en el código.
-        alias_de_ubicacion = config.cargar_alias_de_ubicacion()
+        alias_de_ubicacion = config.cargar_alias_de_ubicacion(archivo_criterios)
         filtros = ranking.Filtros.desde_parametros(request.query_params)
         todas = ranking.leer_ranking(base, margen=criterios.desempate_margen)
         return Vista(
@@ -689,6 +698,55 @@ def crear_app(
                 "etiquetas_resultado": ejecuciones_mod.ETIQUETAS_RESULTADO,
             },
         )
+
+    @app.get("/preferencias", response_class=HTMLResponse)
+    def vista_preferencias(request: Request) -> HTMLResponse:
+        """Formulario para configurar rol, seniority, provincias y salario en YAML."""
+        vista_pref = preferencias_web.leer_preferencias(archivo_criterios)
+        return plantillas.TemplateResponse(
+            request=request,
+            name="preferencias.html",
+            context={
+                "vista": vista_pref,
+                "niveles": preferencias_web.NIVELES_BUSCADOS,
+                "plantillas_perfil": preferencias_web.PLANTILLAS_PERFIL,
+                "plantillas_json": json.dumps(
+                    preferencias_web.PLANTILLAS_PERFIL, ensure_ascii=False
+                ),
+                "guardado": request.query_params.get("guardado") == "1",
+                "error": request.query_params.get("error"),
+            },
+        )
+
+    @app.post("/preferencias")
+    async def guardar_preferencias_web(request: Request) -> RedirectResponse:
+        """Valida y guarda las preferencias del usuario en `config/criterios.yaml`."""
+        form = await request.form()
+        ambitos = [str(v) for v in form.getlist("ambitos")]
+        try:
+            salario = int(str(form.get("salario_minimo") or "0").strip() or "0")
+            corte = int(str(form.get("corte_dentro_min") or "40").strip() or "40")
+            max_desp = int(str(form.get("max_desplazamiento_min") or "50").strip() or "50")
+            preferencias_web.guardar_preferencias(
+                archivo_criterios,
+                origen=str(form.get("origen") or ""),
+                ambitos=ambitos,
+                validos=str(form.get("validos") or ""),
+                relacionados=str(form.get("relacionados") or ""),
+                senales=str(form.get("senales") or ""),
+                funciones=str(form.get("funciones") or ""),
+                descartar=str(form.get("descartar") or ""),
+                nivel_buscado=str(form.get("nivel_buscado") or "practicas_y_junior"),
+                salario_minimo=salario,
+                corte_dentro_min=corte,
+                max_desplazamiento_min=max_desp,
+                extranjero_permitido=form.get("extranjero_permitido") == "1",
+            )
+        except (ValueError, config.ErrorConfiguracion) as exc:
+            destino_err = "/preferencias?" + urlencode({"error": str(exc)})
+            return RedirectResponse(url=destino_err, status_code=303)
+
+        return RedirectResponse(url="/preferencias?guardado=1", status_code=303)
 
     @app.get("/keywords", response_class=HTMLResponse)
     def vista_keywords(

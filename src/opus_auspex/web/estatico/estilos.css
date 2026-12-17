@@ -1577,6 +1577,49 @@ a:hover {
   margin-top: 6px;
 }
 
+/* --- Preferencias laborales (/preferencias) ------------------------------ */
+
+.pref-provincias-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+  gap: 6px 12px;
+  padding: 12px;
+  background: var(--superficie-suave);
+  border: 1px solid var(--linea);
+  border-radius: var(--radio-sm);
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.pref-provincia-item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 !important;
+  font-size: var(--texto-sm) !important;
+  font-weight: 400 !important;
+  color: var(--tinta) !important;
+  cursor: pointer;
+}
+
+.pref-provincia-item input {
+  width: auto !important;
+  margin: 0;
+}
+
+.pref-fila-numeros {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 12px 16px;
+  margin-top: 8px;
+}
+
+.pref-fila-numeros .campo {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
 .kw-chip {
   display: inline-block;
   padding: 2px 8px;
