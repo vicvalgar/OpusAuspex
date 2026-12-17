@@ -25,7 +25,7 @@
 ## Arranque rápido
 
 ```bash
-git clone https://github.com/Grimauldus-7/OpusAuspex.git
+git clone https://github.com/Grimaldus-7/OpusAuspex.git
 cd OpusAuspex
 
 python -m venv .venv
