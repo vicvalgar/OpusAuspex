@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pegar una oferta · OpusAuspex</title>
+  <link rel="stylesheet" href="/estatico/estilos.css">
+</head>
+<body>
+  <a class="salto" href="#formulario">Ir al formulario</a>
+  {% set pagina_activa = "pegar" %}
+  {% include "_nav.html" %}
+
+  <header class="cabecera">
+    <h1>Pegar una oferta</h1>
+    <p class="frase">
+      Copia el texto de la oferta y pégalo aquí: se guarda tal cual, sin
+      descargar nada de la página.
+    </p>
+    <p class="meta">
+      Es para las ofertas que el proyecto no consulta solo, como las de LinkedIn.
+    </p>
+  </header>
+
+  <main class="contenedor-ancho">
+    {% if resultado %}
+    {# Confirmación: qué oferta era y cómo quedó, con las palabras del panel.
+       Sin color como única señal: el título, el resultado y el nivel van escritos. #}
+    <section class="panel" aria-labelledby="titulo-guardada">
+      <h2 id="titulo-guardada">Oferta guardada</h2>
+      {# El nombre de la oferta y su empresa, en texto: no hay tarjeta ni adorno
+         que haga de señal. #}
+      <p>«{{ resultado.titulo }}» · {{ resultado.empresa }}</p>
+      <dl class="resumen-nota">
+        <dt>Resultado del filtro</dt>
+        <dd>{{ resultado.tipo_titulo }}</dd>
+        <dt>Nivel</dt>
+        <dd>{{ resultado.nivel_texto }}</dd>
+        <dt>Estado</dt>
+        <dd>{{ resultado.estado }}</dd>
+      </dl>
+      <p class="acciones-panel">
+        {% if resultado.actualizada %}
+        Ya estaba guardada: se ha actualizado en vez de duplicarse.
+        {% else %}
+        Oferta nueva: no estaba en la base.
+        {% endif %}
+      </p>
+      <p class="acciones-panel">
+        <a class="enlace" href="/">Ver el ranking</a>
+        <a class="enlace" href="/ofertas/pegar">Pegar otra oferta</a>
+      </p>
+    </section>
+    {% endif %}
+
+    {% if errores %}
+    <div class="error" role="alert">
+      <p class="error-titulo">No se guardó nada. Corrige esto:</p>
+      <ul class="lista">
+        {% for error in errores %}<li>{{ error }}</li>{% endfor %}
+      </ul>
+    </div>
+    {% endif %}
+
+    <form id="formulario" class="formulario" method="post" action="/ofertas/pegar">
+      <label for="campo-url">URL de la oferta</label>
+      <input id="campo-url" type="url" name="url" value="{{ valores.url or '' }}"
+             placeholder="https://www.linkedin.com/jobs/view/..." required>
+
+      <label for="campo-texto">Texto de la oferta</label>
+      <textarea id="campo-texto" name="texto" rows="14" required
+                placeholder="Pega el título, la empresa, la ubicación y la descripción tal como aparecen en la página">{{ valores.texto or '' }}</textarea>
+
+      <div class="acciones">
+        <button class="boton" type="submit">Guardar la oferta</button>
+        <a class="enlace" href="/">Volver al ranking</a>
+      </div>
+    </form>
+  </main>
+</body>
+</html>

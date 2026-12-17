@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Comparar empresas · OpusAuspex</title>
+  <link rel="stylesheet" href="/estatico/estilos.css">
+</head>
+<body>
+  <a class="salto" href="#comparativa">Ir a la comparativa</a>
+  {% set pagina_activa = "comparar" %}
+  {% include "_nav.html" %}
+
+  <header class="cabecera">
+    <h1>Comparar empresas</h1>
+    <p class="frase">{{ vista.resumen }}</p>
+  </header>
+
+  {% if vista.opciones %}
+  <form class="barra-filtros barra-filtros-fila" method="get" action="/comparar">
+    {% for i in range(4) %}
+    {% set elegido = vista.id_en_posicion(i) %}
+    <div class="campo">
+      <label for="comparar-id{{ i + 1 }}">Empresa {{ i + 1 }}</label>
+      <select id="comparar-id{{ i + 1 }}" name="id{{ i + 1 }}">
+        <option value="">— Sin seleccionar —</option>
+        {% for op in vista.opciones %}
+        <option value="{{ op.empresa_id }}"{% if elegido == op.empresa_id %} selected{% endif %}>{{ op.etiqueta }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    {% endfor %}
+
+    <div class="acciones">
+      <button class="boton" type="submit">Comparar selección</button>
+      {% if not vista.seleccion_automatica %}
+      <a class="enlace" href="/comparar">Restablecer mejores</a>
+      {% endif %}
+    </div>
+  </form>
+  {% endif %}
+
+  <main class="contenedor-ancho">
+    <section id="comparativa" class="panel" aria-labelledby="titulo-comparativa">
+      <h2 id="titulo-comparativa">Comparativa lado a lado</h2>
+
+      {% if vista.empresas|length >= 2 %}
+      <div class="tabla-envoltura tabla-corta">
+        <table class="tabla tabla-comparar">
+          <caption class="visualmente-oculto">
+            Comparación de nota, cobertura, criterios, datos verificados y ofertas entre empresas.
+          </caption>
+          <thead>
+            <tr>
+              <th scope="col">Aspecto</th>
+              {% for emp in vista.empresas %}
+              <th scope="col" class="col-empresa-comparar">
+                <a href="/empresa/{{ emp.detalle.empresa_id }}">{{ emp.detalle.empresa }}</a>
+              </th>
+              {% endfor %}
+            </tr>
+          </thead>
+          <tbody>
+            <tr class="grupo-comparar">
+              <th scope="row" colspan="{{ 1 + vista.empresas|length }}">Resumen y decisión</th>
+            </tr>
+            <tr>
+              <th scope="row">Banda</th>
+              {% for emp in vista.empresas %}
+              <td>
+                {% if emp.detalle.banda %}
+                <span class="banda {{ emp.detalle.banda_clase }}">{{ emp.detalle.banda }}</span>
+                {% else %}
+                <span class="secundario">Sin evaluar</span>
+                {% endif %}
+                {% if emp.detalle.favorita %}<span class="etiqueta">Favorita</span>{% endif %}
+                {% if emp.detalle.descartada %}<span class="etiqueta">Descartada</span>{% endif %}
+              </td>
+              {% endfor %}
+            </tr>
+            <tr>
+              <th scope="row">Nota de encaje</th>
+              {% for emp in vista.empresas %}
+              <td class="{% if vista.es_mejor_nota(emp) %}mejor-valor{% endif %}">
+                <span class="nota">{{ emp.detalle.nota_texto }}</span>
+              </td>
+              {% endfor %}
+            </tr>
+            <tr>
+              <th scope="row">Cobertura</th>
+              {% for emp in vista.empresas %}
+              <td>{{ emp.detalle.cobertura_texto }} ({{ emp.detalle.resumen_datos }})</td>
+              {% endfor %}
+            </tr>
+            <tr>
+              <th scope="row">Confianza global</th>
+              {% for emp in vista.empresas %}
+              <td>{{ emp.detalle.confianza_global or "No verificado" }}</td>
+              {% endfor %}
+            </tr>
+            <tr>
+              <th scope="row">Track</th>
+              {% for emp in vista.empresas %}
+              <td>{{ emp.detalle.track_texto }}</td>
+              {% endfor %}
+            </tr>
+            <tr>
+              <th scope="row">Estado de ofertas</th>
+              {% for emp in vista.empresas %}
+              <td>
+                {{ emp.resumen_ofertas }}
+                {% if emp.mejor_oferta %}
+                <span class="secundario">
+                  <a href="{{ emp.mejor_oferta.url }}" target="_blank" rel="noopener noreferrer">{{ emp.mejor_oferta.titulo }}</a>
+                  {% if emp.mejor_oferta.ciudad %} · {{ emp.mejor_oferta.ciudad }}{% endif %}
+                </span>
+                {% endif %}
+              </td>
+              {% endfor %}
+            </tr>
+
+            <tr class="grupo-comparar">
+              <th scope="row" colspan="{{ 1 + vista.empresas|length }}">Desglose de puntuación</th>
+            </tr>
+            {% for fila in vista.filas_subnotas %}
+            <tr>
+              <th scope="row">{{ fila.etiqueta }}</th>
+              {% for sub in fila.celdas %}
+              <td class="{% if fila.es_mejor(sub) %}mejor-valor{% endif %}">
+                {% if sub %}
+                <span class="nota">{{ sub.nota_texto }}</span>
+                <span class="secundario">Peso {{ sub.peso_texto }}{% if not sub.cuenta %} · No cuenta{% endif %}</span>
+                {% if sub.evidencia %}
+                <span class="secundario">{{ sub.evidencia }}</span>
+                {% endif %}
+                {% else %}
+                <span class="secundario">No verificado</span>
+                {% endif %}
+              </td>
+              {% endfor %}
+            </tr>
+            {% endfor %}
+
+            <tr class="grupo-comparar">
+              <th scope="row" colspan="{{ 1 + vista.empresas|length }}">Ficha verificada (8 campos)</th>
+            </tr>
+            {% for fila in vista.filas_campos %}
+            <tr>
+              <th scope="row">{{ fila.etiqueta }}</th>
+              {% for dato in fila.celdas %}
+              <td class="{% if not dato or not dato.verificado %}celda-no-verificada{% endif %}">
+                {% if dato %}
+                <span>{{ dato.valor }}</span>
+                <span class="secundario">{{ dato.tipo_texto }}{% if dato.verificado %} · Confianza {{ dato.confianza }}{% endif %}</span>
+                {% else %}
+                <span class="secundario">No verificado</span>
+                {% endif %}
+              </td>
+              {% endfor %}
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p class="vacio">
+        {% if vista.opciones|length < 2 %}
+        Aún no hay al menos dos empresas evaluadas en la base. Evalúa empresas con `opus-auspex lote` para poder compararlas.
+        {% else %}
+        Selecciona al menos dos empresas distintas en los desplegables superiores y pulsa «Comparar selección».
+        {% endif %}
+      </p>
+      {% endif %}
+    </section>
+  </main>
+</body>
+</html>

@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Keywords del mercado · OpusAuspex</title>
+  <link rel="stylesheet" href="/estatico/estilos.css">
+</head>
+<body>
+  <a class="salto" href="#tabla-keywords">Ir a la tabla de keywords</a>
+  {% set pagina_activa = "keywords" %}
+  {% include "_nav.html" %}
+
+  <header class="cabecera">
+    <div class="kw-cabecera-fila">
+      <div>
+        <h1>Keywords del mercado</h1>
+        <p class="frase">{{ vista.frase_resumen }}</p>
+      </div>
+      <div class="kw-cabecera-acciones">
+        <a class="enlace" href="{{ vista.enlace_csv }}">Exportar CSV</a>
+        <form method="post" action="/keywords/recalcular">
+          <button class="boton boton-secundario boton-pequeno" type="submit">Recalcular</button>
+        </form>
+      </div>
+    </div>
+
+    {% if cv_ok %}
+    <p class="aviso aviso-ok" role="status">
+      CV analizado: {{ cv_detectadas or 0 }} keywords detectadas y marcadas en «En tu CV».
+    </p>
+    {% endif %}
+    {% if cv_error %}
+    <p class="aviso aviso-excluida" role="alert">{{ cv_error }}</p>
+    {% endif %}
+  </header>
+
+  <section class="barra-filtros" aria-labelledby="titulo-subir-cv">
+    <details class="filtros-mas"{% if cv_error %} open{% endif %}>
+      <summary id="titulo-subir-cv">Subir o pegar mi CV para detectar keywords</summary>
+      <form class="formulario" style="margin-top: 12px; max-width: none; box-shadow: none; border: 0; padding: 4px 0 0;" method="post" action="/keywords/cv" enctype="multipart/form-data">
+        <label for="kw-cv-archivo">Archivo del CV (.pdf, .docx, .txt, .md)</label>
+        <input id="kw-cv-archivo" type="file" name="archivo" accept=".pdf,.docx,.txt,.md">
+
+        <label for="kw-cv-texto">O pega el texto de tu CV directamente</label>
+        <textarea id="kw-cv-texto" name="texto_cv" rows="4" placeholder="Pega aquí las secciones técnicas, experiencia y formación de tu CV..."></textarea>
+
+        <div class="acciones">
+          <button class="boton" type="submit">Analizar CV y actualizar keywords</button>
+        </div>
+      </form>
+    </details>
+  </section>
+
+  <form class="barra-filtros" method="get" action="/keywords">
+    <div class="filtros-esenciales">
+      <div class="campo">
+        <label for="kw-buscar">Buscar</label>
+        <input id="kw-buscar" type="search" name="q" placeholder="Keyword o categoría" value="{{ vista.filtros.buscar }}">
+      </div>
+
+      <div class="campo">
+        <label for="kw-tipo">Puesto</label>
+        <select id="kw-tipo" name="tipo">
+          {% for opcion in opciones_tipo %}
+          <option value="{{ opcion }}"{% if vista.filtros.tipo_titulo == opcion %} selected{% endif %}>{{ etiquetas_tipo[opcion] }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="campo">
+        <label for="kw-nivel">Nivel</label>
+        <select id="kw-nivel" name="nivel">
+          {% for nivel in opciones_nivel %}
+          <option value="{{ nivel }}"{% if vista.filtros.nivel == nivel %} selected{% endif %}>{{ etiquetas_nivel[nivel] }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="campo">
+        <label for="kw-categoria">Categoría</label>
+        <select id="kw-categoria" name="categoria">
+          <option value="">Todas las categorías</option>
+          {% for cat_id, cat_nombre in vista.resumen.categorias %}
+          <option value="{{ cat_id }}"{% if vista.filtros.categoria == cat_id %} selected{% endif %}>{{ cat_nombre }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="campo">
+        <label for="kw-estado">Tu CV</label>
+        <select id="kw-estado" name="estado">
+          <option value="">Todos</option>
+          {% for est in estados_cv %}
+          <option value="{{ est }}"{% if vista.filtros.estado_cv == est %} selected{% endif %}>{{ etiquetas_estado[est] }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="acciones">
+        <button class="boton" type="submit">Filtrar</button>
+        {% if vista.filtros.activos() %}
+        <a class="enlace" href="/keywords">Quitar filtros</a>
+        {% endif %}
+      </div>
+    </div>
+  </form>
+
+  <main class="contenedor-ancho">
+    {% if vista.filtros.keyword %}
+    <section class="panel kw-panel-ofertas" aria-labelledby="titulo-ofertas-kw">
+      <div class="panel-cabecera">
+        <h2 id="titulo-ofertas-kw">Ofertas con «{{ vista.filtros.keyword }}» ({{ vista.ofertas_seleccionadas|length }})</h2>
+        <a class="enlace" href="{{ vista.enlace_cerrar_keyword }}">Cerrar detalle</a>
+      </div>
+      {% if vista.ofertas_seleccionadas %}
+      <div class="tabla-envoltura tabla-corta">
+        <table class="tabla">
+          <caption class="visualmente-oculto">Ofertas donde aparece la keyword seleccionada.</caption>
+          <thead>
+            <tr>
+              <th scope="col">Empresa</th>
+              <th scope="col">Puesto</th>
+              <th scope="col">Clasificación</th>
+              <th scope="col">Nivel</th>
+              <th scope="col">Modalidad</th>
+              <th scope="col">Dónde aparece</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for of in vista.ofertas_seleccionadas %}
+            <tr>
+              <td><a href="/empresa/{{ of.empresa_id }}">{{ of.empresa }}</a></td>
+              <td><a href="{{ of.url }}" target="_blank" rel="noopener noreferrer">{{ of.titulo }}</a></td>
+              <td>{{ of.tipo_titulo or "Sin clasificar" }}</td>
+              <td>{{ of.nivel or "—" }}</td>
+              <td>{{ of.modalidad or "No verificado" }}</td>
+              <td>{% if of.en_titulo %}Título y descripción{% else %}Descripción{% endif %}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p class="vacio">Ninguna oferta con los filtros actuales contiene esta keyword.</p>
+      {% endif %}
+    </section>
+    {% endif %}
+
+    <section id="tabla-keywords" class="panel" aria-labelledby="titulo-tabla-kw">
+      <h2 id="titulo-tabla-kw" class="visualmente-oculto">Ranking de keywords</h2>
+      {% if vista.resumen.total_filas_db == 0 %}
+      <div class="vacio">
+        <p>Aún no se han extraído keywords de las ofertas almacenadas.</p>
+        <form method="post" action="/keywords/recalcular">
+          <button class="boton" type="submit">Recalcular ahora</button>
+        </form>
+      </div>
+      {% elif vista.resumen.filas %}
+      <div class="tabla-envoltura">
+        <table class="tabla">
+          <caption class="visualmente-oculto">Frecuencia de keywords técnicas y habilidades respecto a tu CV.</caption>
+          <thead>
+            <tr>
+              <th scope="col">Keyword</th>
+              <th scope="col">Categoría</th>
+              <th scope="col" class="num">Ofertas</th>
+              <th scope="col" class="num">% ofertas</th>
+              <th scope="col" class="num">En título</th>
+              <th scope="col">Tu CV</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for fila in vista.resumen.filas %}
+            <tr>
+              <th scope="row">
+                <a href="{{ vista.enlace_keyword(fila.keyword) }}">{{ fila.keyword }}</a>
+              </th>
+              <td>{{ fila.categoria }}</td>
+              <td class="num">{{ fila.ofertas }}</td>
+              <td class="num">
+                <span class="cobertura-celda">
+                  <span class="barra-cobertura" aria-hidden="true">
+                    <span class="relleno" style="width: {{ [100, fila.porcentaje]|min }}%"></span>
+                  </span>
+                  <span>{{ fila.porcentaje_texto }}</span>
+                </span>
+              </td>
+              <td class="num">{{ fila.en_titulo }}</td>
+              <td>
+                <span class="kw-estado {{ clases_estado[fila.estado_cv] }}">{{ fila.estado_cv_texto }}</span>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p class="vacio">Ninguna keyword coincide con los filtros actuales. Prueba a quitar alguno.</p>
+      {% endif %}
+    </section>
+  </main>
+</body>
+</html>

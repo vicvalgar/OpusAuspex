@@ -1,0 +1,28 @@
+.env
+data/*.sqlite
+data/exportaciones/
+__pycache__/
+.venv/
+*.log
+scratch/
+data/fichas/
+data/informes/
+data/listas/
+
+# Copias de seguridad de la base: se hacen antes de tocar datos y no se suben.
+data/*.sqlite.bak-*
+
+# Volcados de la base partida en texto y comprimidos: datos reales de empresas.
+# `data/entrada_urls.txt` no entra aquí: es una lista de entrada del proyecto.
+data/agente-*.txt
+data/agente-*.tar.gz
+
+# Diagnósticos y exportaciones locales con datos reales.
+data/diagnostico/
+INPUT_VICTOR/
+
+# Notas internas y scripts puntuales locales (no subir al repo).
+**/00_prompts_NO_SUBIR.md
+data/analizar_db.py
+scripts/ingest_input_victor.py
+scripts/ingest_spanishtoptech_mcp.py

@@ -1,0 +1,131 @@
+# Precios para calcular el coste real de cada ejecución.
+#
+# Los proveedores facturan en USD, no en EUR. Guardar el precio "en euros"
+# obligaría a inventar un tipo de cambio, así que se guarda el precio de lista
+# en USD y la conversión se hace con `usd_por_eur`, que lleva fecha. Cuando
+# cambie el tipo o los precios, se sube `version`.
+version: 2
+moneda_facturacion: USD
+moneda_informe: EUR
+usd_por_eur: 0.92
+actualizado: "2026-11-06"
+nota: "Precio de lista por millón de tokens. Verificar contra la factura."
+
+modelos:
+  # Proveedor elegido: Mistral. Una sola cuenta, servidores en la UE y sirve
+  # también modelos de otras familias. Dos niveles: uno barato para extraer y
+  # uno más fuerte para verificar reputación y exclusiones.
+  #
+  # Los identificadores `-latest` son alias estables; el modelo concreto al que
+  # apuntan cambia con el tiempo. Si el coste se dispara, comprobar en la
+  # consola de Mistral a qué versión apunta el alias y anotarlo aquí.
+  - id: "mistral-small-latest"
+    proveedor: mistral
+    rol: extraccion
+    usd_por_millon_entrada: 0.15
+    usd_por_millon_salida: 0.60
+  - id: "mistral-large-latest"
+    proveedor: mistral
+    rol: verificacion
+    usd_por_millon_entrada: 0.70
+    usd_por_millon_salida: 2.10
+
+busqueda:
+  # Sin proveedor de búsqueda pago.
+  #
+  # Brave eliminó el plan gratuito en febrero de 2026: hoy son unos 5 USD de
+  # crédito al mes (≈1000 consultas) a 3-5 USD por mil. Pagar por buscar no
+  # entra en el presupuesto del proyecto, así que las fuentes se consultan
+  # directamente: cada portal tiene su propia URL de búsqueda y varias ofrecen
+  # API JSON pública. Ver `docs/01_ARQUITECTURA.md`.
+  proveedor: ninguno
+  coste_usd_por_consulta: 0.0
+  consultas_por_segundo: 1
+
+presupuesto:
+  # Topes por empresa. Se aplican en código, consultando el acumulado ANTES de
+  # cada llamada a herramienta. No se delega en la buena voluntad del modelo.
+  # 40.000 y no 30.000: medido sobre 21 empresas con oferta activa, tres
+  # murieron pidiendo entre 5.000 y 7.000 tokens de más (UST 29.352 de
+  # 30.000, SFEIR 27.244, Escape 23.550). El tope corta investigaciones que
+  # estaban a punto de terminar; el contexto más largo solo encarece las que
+  # de verdad lo necesitan.
+  # 50.000 y no 40.000: en la tanda del 2026-11-08 dos de veinte empresas
+  # (Innovamat y Topcar) murieron pidiendo 9.198 y 6.443 tokens de más, a una
+  # llamada de terminar. El tope corta investigaciones que estaban a punto de
+  # acabar, y eso cuesta más que los tokens que se ahorran.
+  max_tokens_entrada_por_empresa: 50000
+  max_tokens_salida_por_empresa: 4000
+  # 15 y no 8: medido sobre 21 empresas con oferta activa, cuatro se quedaron
+  # a una búsqueda de terminar («tope de búsquedas alcanzado: 8 de 8; la
+  # siguiente llamada pedía 1 más»). Con 12 siguieron muriendo Devoteam y
+  # Matsa, siempre a una búsqueda. Una búsqueda extra cuesta céntimos; perder
+  # la empresa cuesta la pasada.
+  # 18 y no 15: la tanda del 2026-11-10 dejó a Cakewalk en «tope de búsquedas
+  # alcanzado: 15 de 15; la siguiente llamada pedía 1 más». Es el mismo patrón
+  # de las dos subidas anteriores, siempre a una llamada del final.
+  max_busquedas_por_empresa: 18
+  max_paginas_leidas_por_empresa: 8
+  # 10 y no 8: en esa misma tanda BTS murió en «tope de iteraciones alcanzado:
+  # 8 de 8; la siguiente llamada pedía 1 más». Una iteración extra son céntimos;
+  # perder la empresa cuesta la pasada entera.
+  max_iteraciones_agente: 10
+  # Empresas por pasada de `opus-auspex lote` y de `opus-auspex tanda`. El tope vive aquí
+  # y no en el código porque es una decisión de gasto: cada empresa son una
+  # investigación, un segundo pase y sus llamadas al modelo, y con una lista
+  # larga la factura se dispara sin que nadie lo note. El plan de la Fase 3
+  # fijaba 7; el 2026-11-08 la persona lo subió a 20 para que la tanda diaria
+  # adelante más: medido, cada empresa cuesta ~0,0023 €, así que 20 al día son
+  # ~0,05 € diarios (~1,4 € al mes). Si algún día parece caro, este es el número
+  # que se baja.
+  # 60 y no 20: el 2026-11-10 la cola tenía 760 empresas sin evaluar y una sola
+  # pasada de correo dio de alta 236. Con 20 por tanda son 38 tandas (~9,5 h de
+  # máquina) para drenar una cola que se rellena más rápido de lo que se vacía.
+  # Medido en la tanda del 2026-11-10 (20 empresas, 11 evaluadas y 9 con error):
+  # 0,0877 €, o sea ~0,0044 € por empresa intentada contando también las que
+  # fallan, porque la investigación fallida se paga igual. Con 60 por tanda son
+  # ~0,26 € por pasada (~8 € al mes a una pasada diaria). Se sube el tope y no
+  # se recorta el alta de empresas: la persona prefiere gastar antes que perder
+  # candidatas. Si algún día parece caro, este es el número que se baja.
+  # 200 y no 60 (2026-11-19): la cola marcaba ~500 pendientes, que a 60 por
+  # pasada son más de 8 días de atasco, con cientos de empresas sin nota a la
+  # vista. Medido: ~0,01 € por empresa intentada, así que la pasada diaria
+  # queda en torno a 2 €. El tope de gasto real sigue siendo el de tokens
+  # por empresa, no este número.
+  max_empresas_por_lote: 200
+  # Intentos de evaluación por empresa antes de dejarla fuera de la cola de
+  # `opus-auspex tanda`. Es un tope de gasto como los de arriba: una empresa que falla
+  # vuelve a la cola, porque los fallos medidos son casi siempre transitorios
+  # (cinco empresas que fallaron el 2026-11-08 se evaluaron enteras al día
+  # siguiente), pero una que falla siempre se pagaría en cada tanda para no
+  # dejar rastro. Con 3 se le dan tres oportunidades y, si no hay manera, sale
+  # de la cola; las que salen así se cuentan al final de la tanda para que no
+  # desaparezcan en silencio.
+  max_intentos_por_empresa: 3
+  # Ofertas por pasada del comando `opus-auspex empleador`. Cada oferta útil es una
+  # llamada al modelo para sacar el empleador real de su texto, así que esto es
+  # un tope de gasto como los de arriba: con la base real hay 43 ofertas útiles
+  # y procesarlas todas de golpe multiplica la factura por 43 sin avisar. Con 20
+  # una pasada cuesta céntimos y las que quedan se dicen al terminar.
+  max_ofertas_por_pasada_empleador: 20
+  # Candidatas por pasada del comando `opus-auspex descubrir`. El descubrimiento no
+  # llama al modelo, así que una pasada no cuesta dinero; el tope es de otra
+  # cosa: cada candidata es una evaluación futura y una lista de 200 empresas no
+  # se revisa a mano. Con 25 por pasada el tope cortaba candidatas buenas antes
+  # de que la persona las viera (una pasada real encontró 53 y propuso 25), y
+  # quién se evalúa lo decide `opus-auspex lote`, no este tope. Con 100 se lee entera
+  # y sigue siendo una lista que se revisa.
+  #
+  # El tope se reparte por turnos entre las fuentes (una candidata por fuente y
+  # vuelta), no por orden de llegada: con las fuentes reales (Cartuja 568, PTA
+  # 549, Aerópolis 63, directorio 21, buscador 25) un tope global se lo comía
+  # Cartuja y el PTA se quedaba en cero. Con 100 y cinco fuentes entran 20 de
+  # cada una.
+  max_candidatas_por_pasada: 100
+  # Tope de caracteres del contexto que se envía al modelo en cada turno. Lo
+  # aplica la política de contexto (3 extractos completos + resumen de dos
+  # líneas por página anterior). Vive aquí, no en el código: es un tope de
+  # gasto, y con 8 páginas llenas la ventana se llena y la calidad cae.
+  max_caracteres_contexto: 12000
+  # Aviso en la web cuando el gasto del mes supera este importe.
+  aviso_gasto_mensual_eur: 10

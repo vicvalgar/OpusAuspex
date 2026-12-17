@@ -1,0 +1,166 @@
+# Catálogo de keywords técnicas, herramientas y habilidades para analizar
+# las ofertas guardadas en OpusAuspex (sin llamadas al modelo ni costes).
+#
+# Si añades o cambias alias, ejecuta `python -m opus_auspex keywords --recalcular`
+# o sube tu CV desde `/keywords` en el panel web.
+version: 1
+
+# Inventario actual del CV del candidato.
+# Se actualiza automáticamente al subir tu CV en `/keywords`.
+mi_cv:
+  tengo:
+    - SQL
+    - Power BI
+    - Python
+    - Inglés
+
+categorias:
+  - id: lenguajes
+    nombre: Lenguajes de programación y consulta
+    keywords:
+      - nombre: SQL
+        alias: [SQL]
+      - nombre: Python
+        alias: [Python]
+      - nombre: R
+        alias: [RStudio, Python/R, R/Python, Python o R, Python or R, lenguaje R, R programming, Shiny]
+      - nombre: DAX
+        alias: [DAX]
+      - nombre: Power Query
+        alias: [Power Query, PowerQuery, lenguaje M]
+      - nombre: VBA
+        alias: [VBA, Excel VBA]
+      - nombre: Bash
+        alias: [Bash, Shell scripting]
+      - nombre: Scala
+        alias: [Scala]
+
+  - id: bi_visualizacion
+    nombre: BI y visualización
+    keywords:
+      - nombre: Power BI
+        alias: [Power BI, PowerBI, PBI]
+      - nombre: Tableau
+        alias: [Tableau]
+      - nombre: Looker
+        alias: [Looker, Looker Studio, Data Studio]
+      - nombre: Qlik
+        alias: [Qlik, QlikView, Qlik Sense]
+      - nombre: MicroStrategy
+        alias: [MicroStrategy]
+      - nombre: Excel
+        alias: [Excel, MS Excel, hojas de cálculo]
+      - nombre: Metabase
+        alias: [Metabase]
+      - nombre: Superset
+        alias: [Superset, Apache Superset]
+
+  - id: bases_datos
+    nombre: Bases de datos y almacenes
+    keywords:
+      - nombre: PostgreSQL
+        alias: [PostgreSQL, Postgres]
+      - nombre: MySQL
+        alias: [MySQL]
+      - nombre: SQL Server
+        alias: [SQL Server, MSSQL, T-SQL, TSQL]
+      - nombre: Oracle
+        alias: [Oracle, PL/SQL, PLSQL]
+      - nombre: MongoDB
+        alias: [MongoDB, Mongo]
+      - nombre: BigQuery
+        alias: [BigQuery]
+      - nombre: Snowflake
+        alias: [Snowflake]
+      - nombre: Redshift
+        alias: [Redshift, Amazon Redshift]
+      - nombre: Databricks
+        alias: [Databricks]
+
+  - id: cloud_datos
+    nombre: Cloud e ingeniería de datos
+    keywords:
+      - nombre: Azure
+        alias: [Azure, Microsoft Azure]
+      - nombre: AWS
+        alias: [AWS, Amazon Web Services]
+      - nombre: Google Cloud
+        alias: [Google Cloud, GCP]
+      - nombre: Microsoft Fabric
+        alias: [Microsoft Fabric, MS Fabric]
+      - nombre: Azure Data Factory
+        alias: [Azure Data Factory, ADF]
+      - nombre: dbt
+        alias: [dbt, dbt Core, dbt Cloud]
+      - nombre: Airflow
+        alias: [Airflow, Apache Airflow]
+      - nombre: Spark
+        alias: [Spark, Apache Spark, PySpark]
+      - nombre: Kafka
+        alias: [Kafka, Apache Kafka]
+      - nombre: ETL / ELT
+        alias: [ETL, ELT]
+
+  - id: librerias_ml
+    nombre: Librerías analíticas y ML
+    keywords:
+      - nombre: Pandas
+        alias: [Pandas]
+      - nombre: NumPy
+        alias: [NumPy]
+      - nombre: Scikit-learn
+        alias: [Scikit-learn, sklearn]
+      - nombre: PyTorch
+        alias: [PyTorch]
+      - nombre: TensorFlow
+        alias: [TensorFlow]
+      - nombre: Machine Learning
+        alias: [Machine Learning, aprendizaje automático]
+      - nombre: Estadística
+        alias: [Estadística, Statistics, statistical]
+      - nombre: A/B Testing
+        alias: [A/B testing, AB testing, test A/B]
+
+  - id: herramientas
+    nombre: Herramientas y entorno
+    keywords:
+      - nombre: Git
+        alias: [Git, GitHub, GitLab]
+      - nombre: Docker
+        alias: [Docker]
+      - nombre: CI/CD
+        alias: [CI/CD, CICD]
+      - nombre: APIs REST
+        alias: [REST API, API REST, APIs]
+      - nombre: Jira
+        alias: [Jira]
+      - nombre: Linux
+        alias: [Linux]
+      - nombre: SAP
+        alias: [SAP, SAP BW, SAP Analytics]
+
+  - id: negocio_metodologia
+    nombre: Modelado, gobierno y negocio
+    keywords:
+      - nombre: Modelado de datos
+        alias: [Modelado de datos, Data Modeling, esquema estrella, star schema]
+      - nombre: Data Warehouse
+        alias: [Data Warehouse, DWH]
+      - nombre: Calidad y gobierno del dato
+        alias: [Data Governance, Data Quality, gobierno del dato, calidad de datos]
+      - nombre: KPIs y Reporting
+        alias: [KPI, KPIs, reporting, cuadro de mando, cuadros de mando, dashboard, dashboards]
+      - nombre: Agile / Scrum
+        alias: [Agile, Scrum, Kanban]
+      - nombre: Storytelling
+        alias: [Storytelling, data storytelling]
+
+  - id: idiomas
+    nombre: Idiomas
+    keywords:
+      - nombre: Inglés
+        alias: [Inglés, English, C1, B2]
+      - nombre: Alemán
+        alias: [Alemán, German, Deutsch]
+      - nombre: Francés
+        alias: [Francés, French]

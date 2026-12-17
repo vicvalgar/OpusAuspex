@@ -1,0 +1,3 @@
+# Pega aquí una URL por línea (oferta, página de empleo o web de empresa).
+# Las líneas que empiezan por # se ignoran.
+# Ejemplo ficticio (borrar): https://ejemplo.com/empleo/analista-datos

@@ -1,0 +1,247 @@
+# Criterios en formato máquina para OpusAuspex (plantilla general para España).
+# Fuente de verdad humana: knowledge/01_perfil_y_criterios.md
+# Si cambias algo aquí, actualiza también el .md y sube `version`.
+version: 1
+
+perfil:
+  nivel: junior
+  formacion:
+    - "Grado o Máster en Ciencia de Datos, Ingeniería, Estadística, ADE o equivalente"
+  stack_principal: [SQL, "Power BI", Python]
+  stack_secundario: [Excel, Tableau, dbt]
+  idiomas: {ingles: B2}
+
+objetivo:
+  prioridad_1: practicas_curriculares        # con opción de continuar
+  prioridad_2: junior_con_convalidacion
+  convenio_horas: 200
+  convenio_ampliable_a_contrato: preferible
+  retribucion:
+    practicas_extracurriculares: "preferidas, sin mínimo estricto"
+    junior_minimo_bruto_mes_eur: 1400
+    si_no_se_indica: "No indicado"
+
+disponibilidad:
+  media_jornada: {desde: "02", hasta: "06"}
+  jornada_completa_desde: "07"
+  incorporacion_categorias:
+    [Inmediata, Febrero, "Junio-julio", Septiembre, Flexible, "No indicado"]
+
+ubicacion:
+  # Ciudad o municipio de referencia del candidato (cámbialo a tu ciudad).
+  origen: Madrid
+  presencial:
+    radio_min_coche: 40
+    tolerancia_min: 10
+    marcar_limite_entre: [40, 50]
+    fuera_de_rango_mas_de: 50
+  # La ubicación NO la puntúa el modelo. Se calcula en código con el bloque
+  # `desplazamiento` de más abajo, a partir de `modalidad` y
+  # `distancia_min_coche`. Es un cálculo determinista y testeable.
+  incluye_zonas: [Madrid, Barcelona, Valencia, Sevilla, Málaga, Bilbao, Zaragoza]
+  hibrido_base: Madrid
+  remoto: {desde: España}
+  extranjero_verano:
+    permitido: true
+    paises: [Suecia, Polonia, "Países Bajos", "Reino Unido", Irlanda, Luxemburgo, Suiza, Finlandia, Noruega]
+    anotar: [pais_ciudad, duracion, alojamiento, visado, idioma, retribucion_estimada_eur]
+  transporte_publico: anotar_viabilidad      # Buena / Regular / Mala / No verificado
+
+puesto:
+  validos:
+    [Data Analyst, "Analista de Datos", "Business Data Analyst", "BI Analyst", "Analista BI",
+     "BI Developer", "Power BI Developer", "Data Reporting Analyst", "Junior Data Analyst",
+     "Analytics Intern", "Becario de Datos",
+     "Analista de Business Intelligence", "Técnico de Datos", "ETL Developer",
+     "Desarrollador ETL", "Integrador de Datos", "Consultor BI",
+     "Consultor de Business Intelligence"]
+  relacionados_menos_peso:
+    [Data Scientist, Data Engineer, ML Engineer, Business Analyst, "Analista de Negocio",
+     Reporting Analyst, "Analista de Reporting", Pricing Analyst, Data Quality Analyst,
+     "Analista de Control de Gestión con BI", "Analista Funcional"]
+  condiciones_relacionados:
+    banca_seguros_riesgos: "Solo si las funciones usan SQL/Power BI/análisis de datos de forma clara; si no, el título debe ser de datos"
+    consultor_junior: "Válido solo si el área es Data & Analytics"
+  descartar: ["data entry", "grabación de datos", "comercial", "soporte", "administrativo sin análisis"]
+
+  senales_datos:
+    [data, datos, analitica, analytics, analista, bi, "business intelligence",
+     sql, "power bi", python, etl, "modelado de datos", dashboard, dashboards,
+     "cuadro de mando", "data warehouse", "big data", "machine learning",
+     "ciencia de datos", reporting, kpi, kpis]
+  marcadores_practicas:
+    [practicas, practica, becario, becaria, beca, junior, intern, internship,
+     trainee, traineeship, apprentice, aprendiz, aprendices, dual, "fp dual",
+     graduate, graduado, graduada, "young graduate", "talento joven",
+     "summer intern", "entry level", "primer empleo"]
+  seniority_no_junior:
+    [senior, lead, principal, "head of", manager, director, jefe, responsable]
+  funciones_datos:
+    [SQL, "Power BI", BI, Python, ETL, "modelado de datos", dashboard, dashboards,
+     "cuadro de mando", "análisis de datos", "visualización de datos",
+     "data warehouse", "limpieza de datos", KPI, KPIs]
+
+empresa:
+  tipos_validos:
+    - {nombre: gran_empresa, min_empleados: 1000}
+    - {nombre: multinacional, min_empleados: 250, min_paises: 2}
+    - {nombre: scale_up, empleados: [100, 250], exige: "crecimiento verificable en 2 años y financiación/rentabilidad"}
+  descartar_menos_de_empleados: 100
+  madurez_datos: [Consolidado, "En construcción", Incipiente, Desconocido]
+
+filtros_excluyentes:
+  ventana_anios: 5
+  excluida_si:
+    - "ERE masivo (más del 10% de plantilla o más de 100 personas)"
+    - "fraude grave"
+    - "sanción relevante (CNMC, AEPD, Hacienda, CNMV, Inspección de Trabajo)"
+    - "procesos judiciales graves"
+  alerta_si: "indicios sin confirmación"
+  excluida_puntua: 0
+
+sectores:
+  - {nombre: "Banca y seguros", subsectores: [Reaseguro, "Riesgos industriales PML/ALOP", Corredurías, "Riesgo de crédito"], prioridad: false}
+  - {nombre: "Aeronáutica", subsectores: [Fabricantes, "Industria auxiliar", MRO], prioridad: false}
+  - {nombre: "Aeroespacial y espacio", subsectores: [Lanzadores, Satélites, "Agencias espaciales"], prioridad: false}
+  - {nombre: "Drones y sistemas no tripulados", subsectores: [Fabricantes, Operadores, Inspección], prioridad: false}
+  - {nombre: "Defensa", subsectores: [Astilleros, Electrónica, Sistemas, Mantenimiento], prioridad: false}
+  - {nombre: "Logística", subsectores: [3PL, Transporte, Puertos, "E-commerce logístico"], prioridad: false}
+  - {nombre: "Consultoría y Big Four", subsectores: ["Big Four", "Consultoras tecnológicas (Data & Analytics)"], prioridad: false}
+  - {nombre: "Deporte", subsectores: [Clubes, Ligas, Ticketing, "Analítica deportiva"], prioridad: false}
+  - {nombre: "Salud", subsectores: [Hospitales, Farma, "Health-tech"], prioridad: false}
+  - {nombre: "Retail y gran consumo", subsectores: [Distribución, "Gran consumo", "E-commerce"], prioridad: false}
+
+sectores_notas:
+  bajo_peso_no_descartados: [apuestas, tabaco, armas]
+  notas_defensa_espacio_drones: "Anotar si el puesto exige nacionalidad española o habilitación de seguridad"
+
+puntuacion:
+  pesos:
+    madurez_datos_y_stack: 35
+    reputacion_y_conflictos: 25
+    salud_financiera: 25
+    carga_desplazamiento: 15
+
+  criterios_futuros: [continuidad_tras_practicas, rotacion_it, relevo_generacional]
+
+  cobertura_minima_para_banda: 0.40
+
+  confianza_global:
+    alta_desde: 0.80
+    media_desde: 0.50
+
+  desempate_margen: 0.3
+  desempate_orden: [sector_prioritario, incorporacion_mas_cercana]
+
+  bandas:
+    - {min: 8.0, decision: "Prioridad alta"}
+    - {min: 6.5, decision: "Candidatar"}
+    - {min: 5.0, decision: "Reserva"}
+    - {min: 0.0, decision: "Descartar"}
+  banda_excluida: "Excluida"
+  banda_cobertura_insuficiente: "Reserva"
+
+desplazamiento:
+  fuera_de_rango_mas_de: 50
+  cortes_min: [25, 40]
+  matriz:
+    Remoto:     [10, 10, 10]
+    Híbrido:    [9, 8, 6]
+    Presencial: [8, 7, 4]
+  extranjero: 10
+  sin_dato: null
+
+  # Provincias objetivo por defecto (principales polos tech en España).
+  # Personalízalo dejando solo tu provincia o las que te interesen.
+  ambito: [Madrid, Barcelona, Valencia, Sevilla, Málaga, Vizcaya, Zaragoza]
+
+  provincias:
+    [Álava, Albacete, Alicante, Almería, Asturias, Ávila, Badajoz, Barcelona,
+     Burgos, Cáceres, Cádiz, Cantabria, Castellón, Ciudad Real, Córdoba,
+     Cuenca, Girona, Granada, Guadalajara, Guipúzcoa, Huelva, Huesca,
+     Islas Baleares, Jaén, La Coruña, La Rioja, Las Palmas, León, Lleida,
+     Lugo, Madrid, Málaga, Murcia, Navarra, Ourense, Palencia, Pontevedra,
+     Salamanca, Santa Cruz de Tenerife, Segovia, Sevilla, Soria, Tarragona,
+     Teruel, Toledo, Valencia, Valladolid, Vizcaya, Zamora, Zaragoza,
+     Ceuta, Melilla,
+     Araba, Alacant, A Coruña, Castelló, Bizkaia, Gipuzkoa, Gerona,
+     Lérida, Orense, Baleares, Illes Balears]
+
+  localidades_fuera_de_alcance:
+    [Hungría, Hungary, Reino Unido, United Kingdom, England, Escocia, Scotland,
+     Gales, Wales, Irlanda, Ireland, Portugal, Francia, France, Alemania,
+     Germany, Países Bajos, Netherlands, Holanda, Bélgica, Belgium, Luxemburgo,
+     Italia, Italy, Polonia, Poland, Rumanía, Romania, Chequia, Czech Republic,
+     Czechia, Eslovaquia, Slovakia, Suiza, Switzerland, Austria, Dinamarca,
+     Denmark, Suecia, Sweden, Noruega, Norway, Finlandia, Finland,
+     Islandia, Iceland, Grecia, Greece, Turquía, Turkey, Estados Unidos,
+     United States, USA, Canadá, Canada, México, Mexico, Brasil, Brazil,
+     Argentina, Chile, Colombia, Perú, Peru, Uruguay, Ecuador, India,
+     Singapur, Singapore, Japón, Japan, China, Corea del Sur, South Korea,
+     Australia, Nueva Zelanda, New Zealand, Emiratos Árabes Unidos,
+     United Arab Emirates, Israel, Sudáfrica, South Africa, Marruecos,
+     Morocco, Egipto, Egypt, Ucrania, Ukraine, Rusia, Russia, Bulgaria,
+     Croacia, Croatia, Eslovenia, Slovenia, Serbia, Estonia, Letonia, Latvia,
+     Lituania, Lithuania, Malta, Chipre, Cyprus,
+     Budapest, Debrecen, London, Londres, Manchester, Edimburgo, Edinburgh,
+     Dublin, Dublín, Cork, Lisboa, Lisbon, Oporto, Porto, París, Paris, Lyon,
+     Toulouse, Berlín, Berlin, Múnich, Munich, Hamburgo, Hamburg, Fráncfort,
+     Frankfurt, Ámsterdam, Amsterdam, Rotterdam, Bruselas, Brussels, Amberes,
+     Milán, Milan, Roma, Rome, Turín, Turin, Varsovia, Warsaw, Cracovia,
+     Krakow, Bucarest, Bucharest, Cluj, Praga, Prague, Brno, Zúrich, Zurich,
+     Ginebra, Geneva, Viena, Vienna, Copenhague, Copenhagen, Estocolmo,
+     Stockholm, Gotemburgo, Gothenburg, Oslo, Helsinki, Espoo, Atenas, Athens,
+     Estambul, Istanbul, Ankara, Nueva York, New York, San Francisco, Boston,
+     Austin, Seattle, Chicago, Denver, Toronto, Vancouver, Montreal,
+     São Paulo, Sao Paulo, Río de Janeiro, Rio de Janeiro, Buenos Aires,
+     Santiago de Chile, Bogotá, Bogota, Lima, Ciudad de México, Mexico City,
+     Bangalore, Bengaluru, Hyderabad, Pune, Mumbai, Nueva Delhi, New Delhi,
+     Tokio, Tokyo, Osaka, Shanghái, Shanghai, Pekín, Beijing, Shenzhen,
+     Sídney, Sydney, Melbourne, Auckland, Tel Aviv, Herzliya, Ciudad del Cabo,
+     Cape Town, Johannesburgo, Johannesburg, Nairobi, Casablanca, El Cairo,
+     Cairo]
+
+  # Tabla de tiempos precalculados (minutos estimados de trayecto).
+  # Adapta los minutos a tu propia ciudad/zona en España sin tocar código.
+  tiempos_por_zona:
+    - zona: Madrid
+      minutos: 20
+      alias: [Madrid capital, Alcobendas, Las Rozas, Pozuelo, Tres Cantos, Getafe, Leganés]
+    - zona: Alcalá de Henares
+      minutos: 45
+      alias: [Alcala de Henares, Torrejón de Ardoz]
+    - zona: Aranjuez
+      minutos: 55
+      alias: [Ocaña]
+    - zona: Barcelona
+      minutos: 25
+      alias: [Barcelona capital, Sant Cugat, Hospitalet, Cornellà]
+    - zona: Valencia
+      minutos: 20
+      alias: [Valencia capital, Paterna]
+    - zona: Sevilla
+      minutos: 20
+      alias: [Sevilla capital, Cartuja, Aljarafe, Dos Hermanas, La Rinconada, Aerópolis]
+    - zona: Málaga
+      minutos: 25
+      alias: [Málaga capital, PTA, Campanillas]
+    - zona: Vizcaya
+      minutos: 20
+      alias: [Bilbao, Bizkaia, Zamudio]
+    - zona: Zaragoza
+      minutos: 20
+      alias: [Zaragoza capital]
+
+tracks:
+  oferta: "Hay una oferta publicada. Se filtra primero y se investiga después."
+  prospeccion: "Empresa objetivo sin oferta publicada. Se investiga la empresa y se busca a quién escribir."
+
+filtros:
+  alias_de_ubicacion:
+    usa: ["United States", "United States of America", "Estados Unidos"]
+
+verificacion:
+  oferta_posible_caducada_dias: 60
+  reverificar_favoritas_cada_dias: 21
+  reverificar_nota_minima: 6.5
+  bloqueo_huerfano_minutos: 180

@@ -1,0 +1,83 @@
+{
+  "jobs": [
+    {
+      "id": 4001234,
+      "internal_job_id": 2340001,
+      "title": "Analista de datos junior",
+      "updated_at": "2026-11-04T09:12:33-05:00",
+      "requisition_id": "DA-01",
+      "location": {
+        "name": "Sevilla, Spain"
+      },
+      "absolute_url": "https://boards.greenhouse.io/ejemplo/jobs/4001234",
+      "metadata": null,
+      "departments": [
+        {
+          "id": 1,
+          "name": "Data",
+          "child_ids": [],
+          "child_external_ids": []
+        }
+      ],
+      "offices": [
+        {
+          "id": 2,
+          "name": "Sevilla",
+          "location": "Sevilla, Spain",
+          "child_ids": [],
+          "child_external_ids": []
+        }
+      ]
+    },
+    {
+      "id": 4001235,
+      "internal_job_id": 2340002,
+      "title": "Prácticas de Business Intelligence",
+      "updated_at": "2026-11-02T11:00:00-05:00",
+      "requisition_id": "BI-02",
+      "location": {
+        "name": "Remote - Spain"
+      },
+      "absolute_url": "https://boards.greenhouse.io/ejemplo/jobs/4001235",
+      "metadata": null,
+      "departments": [
+        {
+          "id": 1,
+          "name": "Data",
+          "child_ids": [],
+          "child_external_ids": []
+        }
+      ],
+      "offices": []
+    },
+    {
+      "id": 4001236,
+      "internal_job_id": 2340003,
+      "title": "Analista de datos junior",
+      "updated_at": "2026-11-04T09:12:33-05:00",
+      "requisition_id": "DA-01",
+      "location": {
+        "name": "Sevilla, Spain"
+      },
+      "metadata": null,
+      "departments": [],
+      "offices": []
+    },
+    {
+      "id": 4001237,
+      "internal_job_id": 2340004,
+      "updated_at": "2026-11-02T11:00:00-05:00",
+      "requisition_id": "BI-02",
+      "location": {
+        "name": "Remote - Spain"
+      },
+      "absolute_url": "https://boards.greenhouse.io/ejemplo/jobs/4001237",
+      "metadata": null,
+      "departments": [],
+      "offices": []
+    }
+  ],
+  "meta": {
+    "total": 4
+  }
+}

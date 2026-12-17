@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ titulo }} · OpusAuspex</title>
+  <link rel="stylesheet" href="/estatico/estilos.css">
+</head>
+<body>
+  <a class="salto" href="#formulario">Ir al formulario</a>
+
+  <header class="cabecera">
+    <p class="volver"><a class="enlace" href="/candidaturas">Candidaturas</a></p>
+    <h1>{{ titulo }}</h1>
+    <p class="frase">
+      <a class="enlace" href="/empresa/{{ empresa.id }}">{{ empresa.nombre }}</a>
+    </p>
+    <p class="meta">
+      Aquí solo se anota lo que ya hiciste: la web no envía candidaturas ni correos.
+    </p>
+  </header>
+
+  <main class="contenedor-ancho">
+    {% if errores %}
+    <div class="error" role="alert">
+      <p class="error-titulo">No se guardó nada. Corrige esto:</p>
+      <ul class="lista">
+        {% for error in errores %}<li>{{ error }}</li>{% endfor %}
+      </ul>
+    </div>
+    {% endif %}
+
+    <form id="formulario" class="formulario" method="post" action="{{ accion }}">
+      <input type="hidden" name="empresa_id" value="{{ empresa.id }}">
+      <input type="hidden" name="volver" value="{{ volver }}">
+
+      <label for="campo-oferta">Oferta</label>
+      <select id="campo-oferta" name="oferta_id">
+        <option value="">Sin oferta: candidatura espontánea</option>
+        {% for oferta in ofertas %}
+        <option value="{{ oferta.id }}"{% if valores.oferta_id == oferta.id|string %} selected{% endif %}>{{ oferta.etiqueta }}</option>
+        {% endfor %}
+      </select>
+
+      <label for="campo-estado">Estado</label>
+      <select id="campo-estado" name="estado">
+        {% for estado in estados %}
+        <option value="{{ estado }}"{% if valores.estado == estado %} selected{% endif %}>{{ estado }}</option>
+        {% endfor %}
+      </select>
+
+      <label for="campo-fecha-contacto">Fecha de contacto</label>
+      <input id="campo-fecha-contacto" type="date" name="fecha_contacto" value="{{ valores.fecha_contacto }}">
+
+      <label for="campo-contacto">Contacto</label>
+      <input id="campo-contacto" type="text" name="contacto" value="{{ valores.contacto }}"
+             placeholder="Nombre, correo o teléfono de la persona">
+
+      <label for="campo-proximo-paso">Próximo paso</label>
+      <input id="campo-proximo-paso" type="text" name="proximo_paso" value="{{ valores.proximo_paso }}"
+             placeholder="Qué toca hacer ahora">
+
+      <label for="campo-fecha-proximo-paso">Fecha del próximo paso</label>
+      <input id="campo-fecha-proximo-paso" type="date" name="fecha_proximo_paso" value="{{ valores.fecha_proximo_paso }}">
+
+      <label for="campo-notas">Notas</label>
+      <textarea id="campo-notas" name="notas" rows="4">{{ valores.notas }}</textarea>
+
+      <div class="acciones">
+        <button class="boton" type="submit">{{ boton }}</button>
+        <a class="enlace" href="/candidaturas">Volver a candidaturas</a>
+      </div>
+    </form>
+  </main>
+</body>
+</html>

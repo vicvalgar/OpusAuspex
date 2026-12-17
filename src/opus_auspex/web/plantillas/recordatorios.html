@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Páginas por revisar · OpusAuspex</title>
+  <link rel="stylesheet" href="/estatico/estilos.css">
+</head>
+<body>
+  <a class="salto" href="#recordatorios">Ir a los recordatorios</a>
+  {% set pagina_activa = "recordatorios" %}
+  {% include "_nav.html" %}
+
+  <header class="cabecera">
+    <h1>Páginas por revisar</h1>
+    <p class="frase">
+      {% if pendientes %}
+      {{ aviso_pendientes }}
+      {% else %}
+      Todas las páginas están al día.
+      {% endif %}
+    </p>
+  </header>
+
+  <main class="contenedor-ancho">
+    {% if error %}
+    <p class="aviso" role="alert">{{ error }}</p>
+    {% endif %}
+
+    {% if pendientes %}
+    <section id="aviso-recordatorios" class="aviso" aria-labelledby="titulo-pendientes">
+      <h2 id="titulo-pendientes">Toca revisar esta semana</h2>
+      <ul class="lista">
+        {% for item in pendientes %}
+        <li>
+          {% if item.url %}
+          <a class="enlace" href="{{ item.url }}" target="_blank" rel="noopener noreferrer">{{ item.nombre }}</a>
+          {% else %}
+          <strong>{{ item.nombre }}</strong>
+          {% endif %}
+          <span class="secundario"> · {{ item.estado }} · Cada {{ item.cada_dias }} días</span>
+          <form class="formulario-en-linea" method="post" action="/recordatorios/{{ item.id }}/revisar" style="display:inline; margin-left: 8px;">
+            <button class="boton boton-pequeno" type="submit">Marcar revisada</button>
+          </form>
+        </li>
+        {% endfor %}
+      </ul>
+    </section>
+    {% endif %}
+
+    <section id="recordatorios" class="panel" aria-labelledby="titulo-lista">
+      <h2 id="titulo-lista">Todas las páginas configuradas</h2>
+
+      {% if todos %}
+      <div class="tabla-envoltura">
+        <table class="tabla">
+          <caption class="visualmente-oculto">
+            Páginas externas configuradas para recordar su revisión periódica.
+          </caption>
+          <thead>
+            <tr>
+              <th scope="col">Página</th>
+              <th scope="col">Enlace</th>
+              <th scope="col">Frecuencia</th>
+              <th scope="col">Estado</th>
+              <th scope="col">Acciones</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for item in todos %}
+            <tr>
+              <th scope="row" class="empresa">{{ item.nombre }}</th>
+              <td>
+                {% if item.url %}
+                <a class="enlace" href="{{ item.url }}" target="_blank" rel="noopener noreferrer">{{ item.url }}</a>
+                {% else %}
+                <form class="formulario-en-linea" method="post" action="/recordatorios/{{ item.id }}/url">
+                  <label class="visualmente-oculto" for="url-{{ item.id }}">URL de {{ item.nombre }}</label>
+                  <input id="url-{{ item.id }}" name="url" type="url" placeholder="https://..." required>
+                  <button class="boton boton-pequeno" type="submit">Guardar enlace</button>
+                </form>
+                {% endif %}
+              </td>
+              <td>Cada {{ item.cada_dias }} días</td>
+              <td>
+                <span class="etiqueta">{{ item.estado }}</span>
+                {% if item.ultima_revision %}
+                <span class="secundario">Última: {{ item.ultima_revision }}</span>
+                {% endif %}
+              </td>
+              <td>
+                <form class="formulario-en-linea" method="post" action="/recordatorios/{{ item.id }}/revisar" style="display:inline;">
+                  <button class="boton boton-pequeno" type="submit">Marcar revisada</button>
+                </form>
+                <form class="formulario-en-linea" method="post" action="/recordatorios/{{ item.id }}/eliminar" style="display:inline; margin-left: 6px;">
+                  <button class="boton boton-pequeno" type="submit">Eliminar</button>
+                </form>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p class="vacio">No hay ninguna página configurada todavía.</p>
+      {% endif %}
+    </section>
+
+    <section class="panel" aria-labelledby="titulo-nuevo" style="margin-top: 20px;">
+      <h2 id="titulo-nuevo">Añadir página para revisar</h2>
+      <form class="barra-filtros barra-filtros-fila" method="post" action="/recordatorios">
+        <div class="campo">
+          <label for="nuevo-nombre">Nombre</label>
+          <input id="nuevo-nombre" name="nombre" type="text" placeholder="Ej: Talentoteca" required>
+        </div>
+        <div class="campo">
+          <label for="nueva-url">URL (opcional)</label>
+          <input id="nueva-url" name="url" type="url" placeholder="https://...">
+        </div>
+        <div class="campo">
+          <label for="nuevo-cada-dias">Cada cuántos días</label>
+          <input id="nuevo-cada-dias" name="cada_dias" type="number" min="1" value="7" required>
+        </div>
+        <div class="campo">
+          <button class="boton" type="submit">Añadir aviso</button>
+        </div>
+      </form>
+    </section>
+  </main>
+</body>
+</html>

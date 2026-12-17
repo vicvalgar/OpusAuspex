@@ -1,0 +1,133 @@
+{
+  "empresa": "EMPRESA FICTICIA S.A. (ejemplo, no es real)",
+  "fecha_consulta": "2026-11-05",
+  "tipo_objetivo": "oferta",
+  "excluida": false,
+  "motivo_exclusion": null,
+  "datos": {
+    "sector": {
+      "valor": "Logística",
+      "tipo": "confirmado",
+      "confianza": "Alta",
+      "fuentes": [
+        {
+          "url": "https://ejemplo.invalid/empresa/sobre-nosotros",
+          "fecha": "2026-11-05",
+          "cita": "Somos un operador logístico especializado en cadena de frío con presencia en Andalucía occidental."
+        }
+      ],
+      "nota": null
+    },
+    "n_empleados": {
+      "valor": 420,
+      "tipo": "confirmado",
+      "confianza": "Media",
+      "fuentes": [
+        {
+          "url": "https://ejemplo.invalid/empresa/memoria-2025",
+          "fecha": "2026-11-05",
+          "cita": "La plantilla media del ejercicio 2025 fue de 420 personas, frente a 385 del ejercicio anterior."
+        }
+      ],
+      "nota": "Cifra de plantilla media, no de fin de ejercicio."
+    },
+    "sede_local": {
+      "valor": "Centro de operaciones en el Aljarafe, sin oficina en el centro de Sevilla",
+      "tipo": "confirmado",
+      "confianza": "Alta",
+      "fuentes": [
+        {
+          "url": "https://ejemplo.invalid/contacto",
+          "fecha": "2026-11-05",
+          "cita": "Nuestro centro de operaciones para Andalucía se encuentra en el Aljarafe, a 12 km de Sevilla."
+        }
+      ],
+      "nota": null
+    },
+    "modalidad": {
+      "valor": "Híbrido",
+      "tipo": "confirmado",
+      "confianza": "Media",
+      "fuentes": [
+        {
+          "url": "https://ejemplo.invalid/empleo/analista-datos-junior",
+          "fecha": "2026-11-05",
+          "cita": "Modelo híbrido: tres días en el centro de operaciones y dos días en remoto."
+        }
+      ],
+      "nota": null
+    },
+    "distancia_min_coche": {
+      "valor": 22,
+      "tipo": "estimacion",
+      "confianza": "Media",
+      "fuentes": [
+        {
+          "url": "https://ejemplo.invalid/contacto",
+          "fecha": "2026-11-05",
+          "cita": "Nuestro centro de operaciones para Andalucía se encuentra en el Aljarafe, a 12 km de Sevilla."
+        }
+      ],
+      "nota": "Estimación desde la tabla de tiempos precalculados para la zona Aljarafe, no de una ruta consultada en vivo."
+    },
+    "madurez_datos": {
+      "valor": "En construcción",
+      "tipo": "confirmado",
+      "confianza": "Media",
+      "fuentes": [
+        {
+          "url": "https://ejemplo.invalid/empleo/analista-datos-junior",
+          "fecha": "2026-11-05",
+          "cita": "Buscamos incorporar el primer perfil dedicado a analítica para acompañar la migración a Power BI."
+        }
+      ],
+      "nota": "Hay un solo perfil de datos y la migración está en curso."
+    },
+    "practicas_programa": {
+      "valor": "No verificado",
+      "tipo": "no_verificado",
+      "confianza": "Baja",
+      "fuentes": [],
+      "nota": null
+    },
+    "titulo_puesto": {
+      "valor": "Analista de Datos Junior",
+      "tipo": "confirmado",
+      "confianza": "Alta",
+      "fuentes": [
+        {
+          "url": "https://ejemplo.invalid/empleo/analista-datos-junior",
+          "fecha": "2026-11-05",
+          "cita": "Analista de Datos Junior — jornada completa — incorporación inmediata."
+        }
+      ],
+      "nota": "Título válido según la lista de criterios.yaml."
+    }
+  },
+  "subnotas": {
+    "madurez_datos_y_stack": {
+      "nota": 5,
+      "evidencia": "Hay un primer perfil de datos y una migración a Power BI en curso, pero no existe equipo consolidado.",
+      "no_verificado": false
+    },
+    "reputacion_y_conflictos": {
+      "nota": 8,
+      "evidencia": "No aparecen sanciones ni expedientes en las fuentes oficiales consultadas de los últimos cinco años.",
+      "no_verificado": false
+    },
+    "salud_financiera": {
+      "nota": 7,
+      "evidencia": "La plantilla creció un 9 % en el último ejercicio según la memoria anual.",
+      "no_verificado": false
+    }
+  },
+  "justificacion_nota": "Empresa estable y sin incidencias, con un equipo de datos todavía incipiente; encaja como reserva razonable.",
+  "notas": [
+    "El programa de prácticas no se pudo confirmar en ninguna fuente: figura como 'No verificado'.",
+    "La distancia es una estimación de tabla precalculada, no una ruta consultada en vivo."
+  ],
+  "datos_a_verificar_a_mano": [
+    "¿Tiene convenio con alguna universidad para prácticas curriculares de 200 h?",
+    "¿Cuántos días de presencialidad reales exige el puesto? La oferta dice tres, pero no lo confirma el centro."
+  ]
+}

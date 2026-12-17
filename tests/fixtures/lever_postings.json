@@ -1,0 +1,66 @@
+[
+  {
+    "id": "3f2a1b4c-5d6e-4f70-8a9b-1c2d3e4f5a6b",
+    "text": "Analista de datos junior",
+    "categories": {
+      "commitment": "Full-time",
+      "department": "Data",
+      "location": "Sevilla",
+      "team": "Analytics",
+      "allLocations": ["Sevilla"]
+    },
+    "country": "ES",
+    "createdAt": 1794000684000,
+    "updatedAt": 1794000684000,
+    "descriptionPlain": "Buscamos una persona junior para el equipo de datos. SQL y Power BI.",
+    "hostedUrl": "https://jobs.lever.co/ejemplo/3f2a1b4c-5d6e-4f70-8a9b-1c2d3e4f5a6b",
+    "applyUrl": "https://jobs.lever.co/ejemplo/3f2a1b4c-5d6e-4f70-8a9b-1c2d3e4f5a6b/apply"
+  },
+  {
+    "id": "7c8d9e0f-1a2b-4c3d-8e4f-5a6b7c8d9e0f",
+    "text": "Prácticas de Business Intelligence",
+    "categories": {
+      "commitment": "Internship",
+      "department": "Data",
+      "location": "Madrid",
+      "team": "BI",
+      "allLocations": ["Madrid", "Barcelona"]
+    },
+    "country": "ES",
+    "createdAt": 1793918259000,
+    "updatedAt": 1793918259000,
+    "descriptionPlain": "Prácticas de seis meses en el equipo de Business Intelligence.",
+    "hostedUrl": "https://jobs.lever.co/ejemplo/7c8d9e0f-1a2b-4c3d-8e4f-5a6b7c8d9e0f",
+    "applyUrl": "https://jobs.lever.co/ejemplo/7c8d9e0f-1a2b-4c3d-8e4f-5a6b7c8d9e0f/apply"
+  },
+  {
+    "id": "9a0b1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d",
+    "text": "Analista de datos junior",
+    "categories": {
+      "commitment": "Full-time",
+      "department": "Data",
+      "location": "Sevilla",
+      "team": "Analytics",
+      "allLocations": ["Sevilla"]
+    },
+    "country": "ES",
+    "createdAt": 1794000684000,
+    "updatedAt": 1794000684000,
+    "descriptionPlain": "Buscamos una persona junior para el equipo de datos. SQL y Power BI."
+  },
+  {
+    "id": "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e",
+    "categories": {
+      "commitment": "Internship",
+      "department": "Data",
+      "location": "Madrid",
+      "team": "BI",
+      "allLocations": ["Madrid"]
+    },
+    "country": "ES",
+    "createdAt": 1793918259000,
+    "updatedAt": 1793918259000,
+    "descriptionPlain": "Prácticas de seis meses en el equipo de Business Intelligence.",
+    "hostedUrl": "https://jobs.lever.co/ejemplo/1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e"
+  }
+]

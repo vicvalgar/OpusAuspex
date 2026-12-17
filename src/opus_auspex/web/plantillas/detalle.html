@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ detalle.empresa }} · OpusAuspex</title>
+  <link rel="stylesheet" href="/estatico/estilos.css">
+</head>
+<body>
+  <a class="salto" href="#datos">Ir a los datos de la ficha</a>
+  {% set pagina_activa = "ranking" %}
+  {% include "_nav.html" %}
+
+  <header class="cabecera">
+    <p class="volver"><a class="enlace" href="/">Explorar empresas</a></p>
+    <h1>{{ detalle.empresa }}</h1>
+    <p class="meta">
+      <span>{{ detalle.sector_texto }}</span>
+      <span>{{ detalle.track_texto }}</span>
+      {% if detalle.favorita %}<span class="etiqueta">Favorita</span>{% endif %}
+      {% if detalle.descartada %}<span class="etiqueta">Descartada</span>{% endif %}
+      {% if detalle.web %}
+      <a href="{{ detalle.web }}" target="_blank" rel="noopener noreferrer">Web de la empresa</a>
+      {% endif %}
+      <a class="enlace" href="/comparar?id1={{ detalle.empresa_id }}">Comparar con otras</a>
+    </p>
+
+    {% if detalle.evaluada %}
+    <p class="cifras">
+      <span class="nota-grande">{{ detalle.nota_texto }}</span>
+      <span class="cobertura">cobertura {{ detalle.cobertura_texto }}</span>
+      <span class="banda {{ detalle.banda_clase }}">{{ detalle.banda }}</span>
+      <span class="confianza">confianza {{ detalle.confianza_global }}</span>
+    </p>
+    <p class="frase">{{ detalle.resumen_datos }}</p>
+    {% if aviso_cobertura %}
+    <p class="aviso">{{ aviso_cobertura }}</p>
+    {% endif %}
+    {% if detalle.excluida %}
+    <p class="aviso aviso-excluida">
+      Excluida: {{ detalle.motivo_exclusion or "cumple un filtro excluyente" }}. La nota no se calcula.
+    </p>
+    {% endif %}
+    {% if detalle.descartada %}
+    <p class="aviso">
+      Descartada{% if detalle.motivo_descarte %}: {{ detalle.motivo_descarte }}{% endif %}.
+    </p>
+    {% endif %}
+    {% endif %}
+  </header>
+
+  {# El cuerpo de la ficha vive en `_detalle_cuerpo.html` porque lo comparten
+     esta página y el fragmento del panel del ranking: una sola plantilla, un
+     solo sitio donde se cumple la regla de la evidencia. #}
+  <main class="contenedor-detalle">
+    {% include "_detalle_cuerpo.html" %}
+  </main>
+</body>
+</html>

@@ -1,0 +1,316 @@
+{# Cuerpo de la ficha de una empresa, compartido por dos vistas:
+
+   - `detalle.html`, la página completa de `/empresa/{id}`;
+   - `detalle_panel.html`, el fragmento que pide el panel del ranking
+     (`GET /empresa/{id}/panel`).
+
+   Las dos lo incluyen, así que no pueden separarse: la regla de la evidencia
+   (cada dato con su fuente y su cita literal, o «No verificado») se cumple
+   igual dentro del panel que en la página entera. No lleva `<main>` ni
+   cabecera: cada vista pone el envoltorio y el título que le toca. #}
+<section id="datos" class="panel panel-datos" aria-labelledby="titulo-datos">
+  <div class="panel-cabecera">
+    <h2 id="titulo-datos">Datos de la ficha</h2>
+    {% if detalle.evaluada and hay_datos_no_verificados %}
+    <a class="enlace" href="{{ enlace_datos }}">
+      {% if solo_no_verificado %}Ver todos los datos{% else %}Ver solo los no verificados{% endif %}
+    </a>
+    {% endif %}
+  </div>
+
+  {% if not detalle.evaluada %}
+  <p class="vacio">
+    Esta empresa todavía no está evaluada: no hay ficha, ni fuentes, ni nota que
+    mostrar. Ejecuta la investigación y vuelve a esta página.
+  </p>
+  {% elif datos %}
+  <table class="tabla tabla-datos">
+    <caption class="visualmente-oculto">
+      Cada dato con su tipo, su confianza y las fuentes que lo respaldan, con la cita literal.
+    </caption>
+    <thead>
+      <tr>
+        <th scope="col">Campo</th>
+        <th scope="col">Valor</th>
+        <th scope="col">Tipo</th>
+        <th scope="col">Confianza</th>
+        <th scope="col">Fuente</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for dato in datos %}
+      <tr class="{{ dato.clase }}">
+        <th scope="row">{{ dato.etiqueta }}</th>
+        <td class="valor evidencia-{{ dato.evidencia }}">
+          {{ dato.valor }}
+          {% if dato.nota %}<span class="secundario">{{ dato.nota }}</span>{% endif %}
+        </td>
+        <td><span class="tipo">{{ dato.tipo_texto }}</span></td>
+        <td>{{ dato.confianza }}</td>
+        <td class="celda-fuentes">
+          {% if dato.fuentes %}
+          <ul class="fuentes">
+            {% for fuente in dato.fuentes %}
+            <li class="fuente {{ fuente.clase }}">
+              <a href="{{ fuente.url }}" target="_blank" rel="noopener noreferrer">{{ fuente.url }}</a>
+              <span class="fecha">consultada el {{ fuente.fecha }}</span>
+              <span class="estado-fuente">{{ fuente.estado_texto }}</span>
+              <blockquote class="cita">{{ fuente.cita }}</blockquote>
+            </li>
+            {% endfor %}
+          </ul>
+          {% elif dato.verificado %}
+          <span class="secundario">Sin fuente registrada</span>
+          {% else %}
+          <span class="secundario">Sin fuente: el dato no se pudo verificar</span>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="vacio">Todos los datos de la ficha están verificados: no hay nada que ocultar aquí.</p>
+  {% endif %}
+</section>
+
+<aside class="panel panel-desglose" aria-labelledby="titulo-desglose">
+  <h2 id="titulo-desglose">Desglose de la nota</h2>
+
+  {% if detalle.subnotas %}
+  <p class="frase">
+    Cada criterio con su nota y su peso. Un criterio no verificado no cuenta:
+    no se le pone un valor neutro, y por eso baja la cobertura.
+  </p>
+  <table class="tabla tabla-desglose">
+    <caption class="visualmente-oculto">
+      Criterios que cuentan en la nota, con su peso y lo que aportan.
+    </caption>
+    <thead>
+      <tr>
+        <th scope="col">Criterio</th>
+        <th scope="col" class="num">Nota</th>
+        <th scope="col" class="num">Peso</th>
+        <th scope="col" class="num">Aporta</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for subnota in detalle.subnotas %}
+      <tr{% if not subnota.cuenta %} class="no-cuenta"{% endif %}>
+        <th scope="row">
+          {{ subnota.etiqueta }}
+          {% if not subnota.cuenta %}
+          <span class="secundario">No verificado: no cuenta</span>
+          {% elif subnota.evidencia %}
+          <span class="evidencia">{{ subnota.evidencia }}</span>
+          {% endif %}
+        </th>
+        <td class="num">{{ subnota.nota_texto }}</td>
+        <td class="num">{{ subnota.peso_texto }}</td>
+        <td class="num">{{ subnota.contribucion_texto }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+
+  <dl class="resumen-nota">
+    <dt>Puntuación de encaje</dt>
+    <dd>{{ detalle.nota_texto }}</dd>
+    <dt>Cobertura</dt>
+    <dd>{{ detalle.cobertura_texto }}</dd>
+    <dt>Confianza</dt>
+    <dd>{{ detalle.confianza_global }}</dd>
+    <dt>Banda</dt>
+    <dd><span class="banda {{ detalle.banda_clase }}">{{ detalle.banda }}</span></dd>
+    <dt>Evaluación</dt>
+    <dd>
+      {{ detalle.fecha_consulta }}
+      <span class="secundario">criterios versión {{ detalle.version_criterios }}</span>
+    </dd>
+  </dl>
+  {% else %}
+  <p class="vacio">Sin desglose: esta empresa no tiene ninguna evaluación guardada.</p>
+  {% endif %}
+
+  <p class="acciones-panel">
+    <a class="enlace" href="{{ enlace_excel }}">Exportar a Excel</a>
+  </p>
+</aside>
+
+<section class="panel panel-ofertas" aria-labelledby="titulo-ofertas">
+  <h2 id="titulo-ofertas">Ofertas de la empresa</h2>
+
+  {% if detalle.ofertas %}
+  <table class="tabla">
+    <caption class="visualmente-oculto">
+      Ofertas registradas, primero las activas, con el empleador real y la
+      cita que lo respalda cuando existe.
+    </caption>
+    <thead>
+      <tr>
+        <th scope="col">Puesto</th>
+        <th scope="col">Empleador</th>
+        <th scope="col">Ubicación</th>
+        <th scope="col">Modalidad</th>
+        <th scope="col" class="num">Distancia</th>
+        <th scope="col">Tipo</th>
+        <th scope="col">Estado</th>
+        <th scope="col">Fecha límite</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for oferta in detalle.ofertas %}
+      <tr>
+        <th scope="row">
+          <a href="{{ oferta.url }}" target="_blank" rel="noopener noreferrer">{{ oferta.titulo }}</a>
+          {% if oferta.publicada_por_agencia %}
+          <span class="etiqueta etiqueta-agencia">Agencia: {{ detalle.empresa }}</span>
+          {% endif %}
+          {% if oferta.keywords %}
+          <div class="kw-chips" aria-label="Keywords detectadas en esta oferta">
+            {% for kw in oferta.keywords %}
+            <span class="kw-chip kw-{{ kw.estado_cv|replace('_', '-') }}" title="{{ kw.categoria }} · {{ 'En tu CV' if kw.estado_cv == 'tengo' else 'Falta en tu CV' }}">{{ kw.keyword }}</span>
+            {% endfor %}
+          </div>
+          {% endif %}
+        </th>
+        <td class="celda-empleador">
+          <span{% if oferta.tiene_empleador %} class="empleador"{% endif %}>{{ oferta.empleador_texto }}</span>
+          {% if oferta.publicada_por_agencia and not oferta.tiene_empleador %}
+          <span class="secundario">La oferta sirve igual para postularse: el puesto y el lugar son reales.</span>
+          {% endif %}
+          {% if oferta.empleador_cita %}
+          <ul class="fuentes">
+            <li class="fuente fuente-verificada">
+              <a href="{{ oferta.url }}" target="_blank" rel="noopener noreferrer">{{ oferta.url }}</a>
+              <span class="estado-fuente">{{ oferta.empleador_estado }}</span>
+              <blockquote class="cita">{{ oferta.empleador_cita }}</blockquote>
+            </li>
+          </ul>
+          {% elif oferta.tiene_empleador %}
+          <span class="secundario">{{ oferta.empleador_estado }}</span>
+          {% endif %}
+        </td>
+        <td>{{ oferta.ciudad or "No verificado" }}</td>
+        <td>{{ oferta.modalidad_texto }}</td>
+        <td class="num">{{ oferta.distancia_texto }}</td>
+        <td>{{ oferta.tipo_titulo or "No verificado" }}</td>
+        <td>{{ oferta.estado or "No verificado" }}</td>
+        <td>{{ oferta.fecha_limite or "No indicada" }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% elif detalle.es_prospeccion %}
+  <p class="vacio">
+    Sin oferta publicada: candidatura espontánea.
+    {% if detalle.web %}
+    <a href="{{ detalle.web }}" target="_blank" rel="noopener noreferrer">Página de empleo o de contacto</a>
+    {% endif %}
+  </p>
+  {% else %}
+  <p class="vacio">Sin ofertas registradas para esta empresa.</p>
+  {% endif %}
+</section>
+
+<section class="panel panel-seguimiento" aria-labelledby="titulo-seguimiento">
+  <h2 id="titulo-seguimiento">Mi seguimiento</h2>
+  <p class="frase">
+    Marcar favorita y descartar son decisiones tuyas: ninguna evaluación las
+    sobrescribe. La web no envía nada; aquí solo se anota lo que ya hiciste.
+  </p>
+
+  {% if error_descarte %}
+  <div class="error" role="alert">
+    <p class="error-titulo">No se descartó nada. Corrige esto:</p>
+    <ul class="lista"><li>{{ error_descarte }}</li></ul>
+  </div>
+  {% endif %}
+
+  <div class="seguimiento-acciones">
+    <form method="post" action="/empresa/{{ detalle.empresa_id }}/favorita">
+      <input type="hidden" name="volver" value="{{ volver }}">
+      <button class="boton boton-secundario" type="submit">
+        {% if detalle.favorita %}Quitar de favoritas{% else %}Marcar como favorita{% endif %}
+      </button>
+    </form>
+
+    {% if detalle.descartada %}
+    <p class="descartada">
+      Descartada{% if detalle.motivo_descarte %}: {{ detalle.motivo_descarte }}{% endif %}.
+    </p>
+    {% else %}
+    <form class="formulario-descarte" method="post" action="/empresa/{{ detalle.empresa_id }}/descartar">
+      <input type="hidden" name="volver" value="{{ volver }}">
+      <label for="campo-motivo">Motivo del descarte</label>
+      <input id="campo-motivo" type="text" name="motivo" value="{{ motivo_previo }}"
+             placeholder="Por qué dejas fuera esta empresa">
+      <button class="boton boton-secundario" type="submit">Descartar empresa</button>
+    </form>
+    {% endif %}
+  </div>
+
+  <h3>Candidaturas de esta empresa</h3>
+  {% if candidaturas %}
+  <table class="tabla tabla-candidaturas">
+    <caption class="visualmente-oculto">
+      Candidaturas registradas para esta empresa, con su estado y su próximo paso.
+    </caption>
+    <thead>
+      <tr>
+        <th scope="col">Estado</th>
+        <th scope="col">Oferta</th>
+        <th scope="col">Contacto</th>
+        <th scope="col">Próximo paso</th>
+        <th scope="col">Editar</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for candidatura in candidaturas %}
+      <tr>
+        <th scope="row"><span class="etiqueta">{{ candidatura.estado }}</span></th>
+        <td>
+          {% if candidatura.oferta_titulo %}{{ candidatura.oferta_titulo }}{% else %}<span class="secundario">Sin oferta: candidatura espontánea</span>{% endif %}
+        </td>
+        <td>
+          {% if candidatura.contacto %}{{ candidatura.contacto }}{% else %}<span class="secundario">Sin contacto</span>{% endif %}
+          {% if candidatura.fecha_contacto %}<span class="secundario">Contacto el {{ candidatura.fecha_contacto }}</span>{% endif %}
+        </td>
+        <td>
+          {% if candidatura.proximo_paso %}{{ candidatura.proximo_paso }}{% else %}<span class="secundario">Sin próximo paso</span>{% endif %}
+          {% if candidatura.fecha_proximo_paso %}<span class="secundario">{{ candidatura.fecha_proximo_paso }}</span>{% endif %}
+        </td>
+        <td><a class="enlace" href="/candidaturas/{{ candidatura.id }}">Editar</a></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="vacio">Sin candidaturas para esta empresa.</p>
+  {% endif %}
+
+  <p class="acciones-panel">
+    <a class="enlace" href="/candidaturas/nueva?empresa_id={{ detalle.empresa_id }}">Crear candidatura</a>
+    <a class="enlace" href="/candidaturas">Ver todas las candidaturas</a>
+  </p>
+</section>
+
+{% if detalle.justificacion or detalle.notas or detalle.a_verificar %}
+<section class="panel panel-notas" aria-labelledby="titulo-notas">
+  <h2 id="titulo-notas">Notas de la evaluación</h2>
+  {% if detalle.justificacion %}
+  <p class="frase">{{ detalle.justificacion }}</p>
+  {% endif %}
+  {% if detalle.notas %}
+  <ul class="lista">
+    {% for nota in detalle.notas %}<li>{{ nota }}</li>{% endfor %}
+  </ul>
+  {% endif %}
+  {% if detalle.a_verificar %}
+  <h3>Datos a verificar a mano</h3>
+  <ul class="lista">
+    {% for punto in detalle.a_verificar %}<li>{{ punto }}</li>{% endfor %}
+  </ul>
+  {% endif %}
+</section>
+{% endif %}

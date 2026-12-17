@@ -1,0 +1,184 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://opus_auspex.local/schemas/ficha_empresa.v2.json",
+  "title": "Ficha de empresa (v2)",
+  "description": "Salida del agente investigador. Cada dato lleva valor, tipo, confianza, fuentes con cita literal y fecha. Si no se encuentra, valor 'No verificado' y sin fuentes. La nota final NO viene aquí: la calcula el código.",
+  "type": "object",
+  "required": [
+    "empresa",
+    "fecha_consulta",
+    "tipo_objetivo",
+    "excluida",
+    "datos",
+    "subnotas",
+    "justificacion_nota"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "empresa": {
+      "type": "string",
+      "minLength": 2
+    },
+    "fecha_consulta": {
+      "type": "string",
+      "format": "date"
+    },
+    "tipo_objetivo": {
+      "enum": ["oferta", "prospeccion"],
+      "description": "'oferta' = hay una oferta publicada. 'prospeccion' = empresa objetivo sin oferta publicada (candidatura espontánea de prácticas)."
+    },
+    "excluida": {
+      "type": "boolean",
+      "description": "true si cumple un filtro excluyente confirmado; entonces se detiene la investigación y la nota es 0."
+    },
+    "motivo_exclusion": {
+      "type": ["string", "null"]
+    },
+    "datos": {
+      "type": "object",
+      "description": "Los 8 campos del MVP. Cualquier otro campo se añade subiendo la versión del schema.",
+      "required": [
+        "sector",
+        "n_empleados",
+        "sede_local",
+        "modalidad",
+        "distancia_min_coche",
+        "madurez_datos",
+        "practicas_programa",
+        "titulo_puesto"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "sector": { "$ref": "#/$defs/dato" },
+        "n_empleados": { "$ref": "#/$defs/dato" },
+        "sede_local": { "$ref": "#/$defs/dato" },
+        "modalidad": { "$ref": "#/$defs/dato" },
+        "distancia_min_coche": { "$ref": "#/$defs/dato" },
+        "madurez_datos": { "$ref": "#/$defs/dato" },
+        "practicas_programa": { "$ref": "#/$defs/dato" },
+        "titulo_puesto": { "$ref": "#/$defs/dato" }
+      }
+    },
+    "subnotas": {
+      "type": "object",
+      "description": "Solo los 3 criterios que puntúa el modelo. 'carga_desplazamiento' la calcula el código y no se acepta aquí.",
+      "required": [
+        "madurez_datos_y_stack",
+        "reputacion_y_conflictos",
+        "salud_financiera"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "madurez_datos_y_stack": { "$ref": "#/$defs/subnota" },
+        "reputacion_y_conflictos": { "$ref": "#/$defs/subnota" },
+        "salud_financiera": { "$ref": "#/$defs/subnota" }
+      }
+    },
+    "justificacion_nota": {
+      "type": "string",
+      "description": "Una frase."
+    },
+    "notas": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Contradicciones entre fuentes, contenido sospechoso, avisos."
+    },
+    "datos_a_verificar_a_mano": {
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  },
+  "$defs": {
+    "fuente": {
+      "type": "object",
+      "required": ["url", "fecha", "cita"],
+      "additionalProperties": false,
+      "properties": {
+        "url": {
+          "type": "string",
+          "format": "uri"
+        },
+        "fecha": {
+          "type": "string",
+          "format": "date"
+        },
+        "cita": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 400,
+          "description": "Extracto LITERAL de la página que respalda el valor. El código comprueba que aparece en el texto descargado; si no aparece, el dato se degrada a 'No verificado'."
+        }
+      }
+    },
+    "dato": {
+      "type": "object",
+      "required": ["valor", "tipo", "confianza", "fuentes"],
+      "additionalProperties": false,
+      "properties": {
+        "valor": {
+          "type": ["string", "number", "boolean", "null"],
+          "description": "'No verificado' si no hay dato."
+        },
+        "tipo": {
+          "enum": ["confirmado", "estimacion", "no_verificado"]
+        },
+        "confianza": {
+          "enum": ["Alta", "Media", "Baja"]
+        },
+        "fuentes": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/fuente" }
+        },
+        "nota": {
+          "type": ["string", "null"]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": { "tipo": { "const": "no_verificado" } },
+            "required": ["tipo"]
+          },
+          "then": {
+            "properties": {
+              "valor": { "const": "No verificado" },
+              "fuentes": { "maxItems": 0 }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "tipo": { "enum": ["confirmado", "estimacion"] } },
+            "required": ["tipo"]
+          },
+          "then": {
+            "properties": {
+              "fuentes": { "minItems": 1 }
+            }
+          }
+        }
+      ]
+    },
+    "subnota": {
+      "type": "object",
+      "required": ["nota", "evidencia"],
+      "additionalProperties": false,
+      "properties": {
+        "nota": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10
+        },
+        "evidencia": {
+          "type": "string",
+          "minLength": 10,
+          "description": "Una frase con el motivo de la nota, apoyada en las fuentes citadas."
+        },
+        "no_verificado": {
+          "type": "boolean",
+          "description": "Si true, el criterio no cuenta en la nota: reduce la cobertura en lugar de aportar un valor neutro."
+        }
+      }
+    }
+  }
+}

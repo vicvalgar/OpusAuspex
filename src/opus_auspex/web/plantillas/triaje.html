@@ -1,0 +1,514 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Triaje · OpusAuspex</title>
+  <link rel="stylesheet" href="/estatico/estilos.css">
+</head>
+<body class="cuerpo-triaje">
+  {% set pagina_activa = "triaje" %}
+  {% include "_nav.html" %}
+
+  {% set hay_filtros = filtro_sevilla or filtro_remoto or filtro_europa or filtro_datos or filtro_practicas or filtro_primer_empleo or filtro_sin_senior or filtro_con_oferta or filtro_nov_may or filtro_idioma %}
+  {% set preset_primer_empleo = filtro_datos and filtro_primer_empleo and filtro_sevilla and filtro_remoto and filtro_con_oferta and not filtro_practicas and not filtro_sin_senior %}
+  {% set preset_sin_senior = filtro_datos and filtro_sin_senior and filtro_sevilla and filtro_remoto and filtro_con_oferta and not filtro_practicas and not filtro_primer_empleo %}
+  {% set preset_sevilla = filtro_sevilla and filtro_datos and not filtro_con_oferta and not filtro_practicas and not filtro_primer_empleo and not filtro_sin_senior and not filtro_remoto %}
+
+  <main class="triaje-shell" id="triaje-card">
+    <div class="triaje-barra">
+      <details class="triaje-filtros-popover">
+        <summary>
+          {% if preset_primer_empleo %}Mi Primer Empleo{% elif preset_sin_senior %}Sin senior{% elif preset_sevilla %}Prospección local{% elif hay_filtros %}Filtros activos{% else %}Todos los perfiles{% endif %}
+          <span aria-hidden="true">▾</span>
+        </summary>
+        <div class="triaje-filtros-panel">
+          <p class="triaje-filtros-titulo">Modos rápidos</p>
+          <div class="triaje-filtros-grupo">
+            <a href="/triaje?datos=1&primer_empleo=1&sevilla=1&remoto=1&con_oferta=1"
+               class="triaje-preset-pill {% if preset_primer_empleo %}activa-preset{% endif %}"
+               title="Prácticas y puestos junior de datos activos en Sevilla o Remoto">
+              Mi Primer Empleo <span class="triaje-preset-count">{{ conteos_presets.primer_empleo if conteos_presets else 0 }}</span>
+            </a>
+            <a href="/triaje?datos=1&sin_senior=1&sevilla=1&remoto=1&con_oferta=1"
+               class="triaje-preset-pill {% if preset_sin_senior %}activa-preset{% endif %}"
+               title="Ofertas de datos en Sevilla o Remoto sin requisito senior">
+              Sin senior <span class="triaje-preset-count">{{ conteos_presets.sin_senior if conteos_presets else 0 }}</span>
+            </a>
+            <a href="/triaje?sevilla=1&datos=1"
+               class="triaje-preset-pill {% if preset_sevilla %}activa-preset{% endif %}"
+               title="Empresas tecnológicas y de datos en tu ámbito local">
+              Prospección local <span class="triaje-preset-count">{{ conteos_presets.prospeccion_sevilla if conteos_presets else 0 }}</span>
+            </a>
+          </div>
+
+          <p class="triaje-filtros-titulo">Ajustar filtros</p>
+          <div class="triaje-filtros-grupo">
+            <a href="{{ url_filtro(sevilla=not filtro_sevilla) }}" class="triaje-filtro-pill {% if filtro_sevilla %}activa{% endif %}">Mi ámbito</a>
+            <a href="{{ url_filtro(remoto=not filtro_remoto) }}" class="triaje-filtro-pill {% if filtro_remoto %}activa{% endif %}">Remoto</a>
+            <a href="{{ url_filtro(europa=not filtro_europa) }}" class="triaje-filtro-pill {% if filtro_europa %}activa{% endif %}">Europa (verano)</a>
+            <a href="{{ url_filtro(datos=not filtro_datos) }}" class="triaje-filtro-pill {% if filtro_datos %}activa{% endif %}">Datos / BI / IA</a>
+            <a href="{{ url_filtro(practicas=not filtro_practicas, primer_empleo=False if not filtro_practicas else filtro_primer_empleo, sin_senior=False if not filtro_practicas else filtro_sin_senior) }}" class="triaje-filtro-pill {% if filtro_practicas %}activa{% endif %}">Prácticas / Beca</a>
+            <a href="{{ url_filtro(primer_empleo=not filtro_primer_empleo, practicas=False if not filtro_primer_empleo else filtro_practicas, sin_senior=False if not filtro_primer_empleo else filtro_sin_senior) }}" class="triaje-filtro-pill {% if filtro_primer_empleo %}activa{% endif %}">Primer empleo (+Jr)</a>
+            <a href="{{ url_filtro(sin_senior=not filtro_sin_senior, practicas=False if not filtro_sin_senior else filtro_practicas, primer_empleo=False if not filtro_sin_senior else filtro_primer_empleo) }}" class="triaje-filtro-pill {% if filtro_sin_senior %}activa{% endif %}">Sin senior</a>
+            <a href="{{ url_filtro(nov_may=not filtro_nov_may) }}" class="triaje-filtro-pill {% if filtro_nov_may %}activa{% endif %}">Nov–Mayo</a>
+            <a href="{{ url_filtro(idioma_ok=not filtro_idioma) }}" class="triaje-filtro-pill {% if filtro_idioma %}activa{% endif %}">ES / EN</a>
+            <a href="{{ url_filtro(con_oferta=not filtro_con_oferta) }}" class="triaje-filtro-pill {% if filtro_con_oferta %}activa{% endif %}">Solo activas</a>
+            {% if hay_filtros %}
+            <a href="/triaje" class="triaje-filtro-reset">Limpiar</a>
+            {% endif %}
+          </div>
+        </div>
+      </details>
+
+      <div class="triaje-badge-progreso">
+        <span>Pendientes: <strong>{{ tarjeta.total_pendientes if tarjeta else 0 }}</strong></span>
+        <span>·</span>
+        <span>Hoy: <strong>{{ tarjeta.votadas_hoy if tarjeta else 0 }}</strong></span>
+      </div>
+
+      <form method="post" action="/triaje/deshacer">
+        <input type="hidden" name="sevilla" value="{{ '1' if filtro_sevilla else '' }}">
+        <input type="hidden" name="remoto" value="{{ '1' if filtro_remoto else '' }}">
+        <input type="hidden" name="europa" value="{{ '1' if filtro_europa else '' }}">
+        <input type="hidden" name="datos" value="{{ '1' if filtro_datos else '' }}">
+        <input type="hidden" name="practicas" value="{{ '1' if filtro_practicas else '' }}">
+        <input type="hidden" name="primer_empleo" value="{{ '1' if filtro_primer_empleo else '' }}">
+        <input type="hidden" name="sin_senior" value="{{ '1' if filtro_sin_senior else '' }}">
+        <input type="hidden" name="con_oferta" value="{{ '1' if filtro_con_oferta else '' }}">
+        <input type="hidden" name="nov_may" value="{{ '1' if filtro_nov_may else '' }}">
+        <input type="hidden" name="idioma_ok" value="{{ '1' if filtro_idioma else '' }}">
+        <button type="submit" class="triaje-btn-deshacer" title="Deshacer el último voto">Deshacer</button>
+      </form>
+    </div>
+
+    {% if tarjeta %}
+    <div class="triaje-pila">
+      <article class="tinder-card" id="tarjeta-activa">
+        <span class="swipe-sello swipe-sello-like" id="sello-like" aria-hidden="true">Me gusta</span>
+        <span class="swipe-sello swipe-sello-dislike" id="sello-dislike" aria-hidden="true">Descartar</span>
+        <span class="swipe-sello swipe-sello-fav" id="sello-fav" aria-hidden="true">Favorita</span>
+
+        <div class="tinder-header">
+          <div class="tinder-logo-wrapper">
+            {% if tarjeta.dominio %}
+              <img
+                src="https://www.google.com/s2/favicons?domain={{ tarjeta.dominio }}&sz=128"
+                alt="{{ tarjeta.empresa }}"
+                class="tinder-logo-img"
+                onerror="this.style.display='none'; document.getElementById('logo-fallback-{{ tarjeta.empresa_id }}').style.display='flex';"
+              >
+              <div id="logo-fallback-{{ tarjeta.empresa_id }}" class="tinder-logo-fallback" style="display: none;">
+                {{ tarjeta.empresa[:2].upper() }}
+              </div>
+            {% else %}
+              <div class="tinder-logo-fallback">
+                {{ tarjeta.empresa[:2].upper() }}
+              </div>
+            {% endif %}
+          </div>
+
+          <div class="tinder-header-text">
+            <div class="tinder-badges-row">
+              <span class="tinder-track-badge">{{ tarjeta.tipo_objetivo|capitalize }}</span>
+              {% if tarjeta.fuente_origen %}
+              <span class="tinder-fuente-badge">{{ tarjeta.fuente_origen }}</span>
+              {% endif %}
+            </div>
+            <h1 class="tinder-empresa-nombre">{{ tarjeta.empresa }}</h1>
+            <p class="tinder-sector">
+              {{ tarjeta.sector or "Tecnología y servicios" }}
+              {% if tarjeta.subsector %} · <strong>{{ tarjeta.subsector }}</strong>{% endif %}
+            </p>
+          </div>
+        </div>
+
+        {% if tarjeta.oferta_titulo %}
+        <div class="tinder-oferta-box">
+          <div class="tinder-oferta-top">
+            <span class="tinder-oferta-label">
+              Puesto detectado{% if tarjeta.oferta_fecha %} · {{ tarjeta.oferta_fecha }}{% endif %}{% if tarjeta.ofertas_activas_empresa > 1 %} · 1 de {{ tarjeta.ofertas_activas_empresa }} ofertas{% endif %}
+            </span>
+            {% if tarjeta.es_remoto %}
+              <span class="tinder-pill-modalidad modalidad-remoto">100% Remoto</span>
+            {% elif tarjeta.distancia_min is not none %}
+              <span class="tinder-pill-modalidad modalidad-presencial"{% if tarjeta.oferta_ubicacion_completa %} title="{{ tarjeta.oferta_ubicacion_completa }}"{% endif %}>
+                {{ tarjeta.distancia_min }} min ({{ tarjeta.oferta_ubicacion_corta or "Sevilla" }})
+              </span>
+            {% else %}
+              <span class="tinder-pill-modalidad modalidad-presencial"{% if tarjeta.oferta_ubicacion_completa %} title="{{ tarjeta.oferta_ubicacion_completa }}"{% endif %}>
+                {{ tarjeta.oferta_ubicacion_corta or "Híbrido / Presencial" }}
+              </span>
+            {% endif %}
+          </div>
+          <h2 class="tinder-oferta-titulo">{{ tarjeta.oferta_titulo }}</h2>
+          <div class="tinder-oferta-footer">
+            <div class="tinder-oferta-meta">
+              {% if tarjeta.oferta_nivel %}
+              <span class="tinder-meta-tag tinder-meta-nivel">{{ tarjeta.oferta_nivel|capitalize }}</span>
+              {% endif %}
+              {% if tarjeta.oferta_retribucion %}
+              <span class="tinder-meta-tag tinder-meta-salario">{{ tarjeta.oferta_retribucion }}</span>
+              {% endif %}
+              {% if tarjeta.oferta_compatible_200h and tarjeta.oferta_compatible_200h != "No verificado" %}
+              <span class="tinder-meta-tag">200h: {{ tarjeta.oferta_compatible_200h }}</span>
+              {% endif %}
+              {% if tarjeta.oferta_periodo and tarjeta.oferta_periodo not in ("No indicado", "No verificado") %}
+              <span class="tinder-meta-tag">{{ tarjeta.oferta_periodo }}</span>
+              {% endif %}
+              {% if tarjeta.oferta_duracion and tarjeta.oferta_duracion != "No verificado" %}
+              <span class="tinder-meta-tag">{{ tarjeta.oferta_duracion }}</span>
+              {% endif %}
+            </div>
+            {% if tarjeta.oferta_id %}
+            <form method="post" action="/triaje/saltar-oferta">
+              <input type="hidden" name="oferta_id" value="{{ tarjeta.oferta_id }}">
+              <input type="hidden" name="empresa_id" value="{{ tarjeta.empresa_id }}">
+              <input type="hidden" name="saltadas" value="{{ saltadas }}">
+              <input type="hidden" name="sevilla" value="{{ '1' if filtro_sevilla else '' }}">
+              <input type="hidden" name="remoto" value="{{ '1' if filtro_remoto else '' }}">
+              <input type="hidden" name="europa" value="{{ '1' if filtro_europa else '' }}">
+              <input type="hidden" name="datos" value="{{ '1' if filtro_datos else '' }}">
+              <input type="hidden" name="practicas" value="{{ '1' if filtro_practicas else '' }}">
+              <input type="hidden" name="primer_empleo" value="{{ '1' if filtro_primer_empleo else '' }}">
+              <input type="hidden" name="sin_senior" value="{{ '1' if filtro_sin_senior else '' }}">
+              <input type="hidden" name="con_oferta" value="{{ '1' if filtro_con_oferta else '' }}">
+              <input type="hidden" name="nov_may" value="{{ '1' if filtro_nov_may else '' }}">
+              <input type="hidden" name="idioma_ok" value="{{ '1' if filtro_idioma else '' }}">
+              <button type="submit" class="btn-saltar-oferta" title="Omite solo esta oferta y mantiene la empresa">
+                Saltar oferta
+              </button>
+            </form>
+            {% endif %}
+          </div>
+        </div>
+        {% elif oferta_saltada %}
+        <div class="tinder-oferta-saltada-aviso">
+          Oferta saltada · No hay más ofertas activas para este filtro, pero puedes seguir valorando <strong>{{ tarjeta.empresa }}</strong>.
+        </div>
+        {% endif %}
+
+        <div class="tinder-resumen-box">
+          <div class="tinder-resumen-cabecera">
+            <div class="tinder-resumen-label">
+              {{ tarjeta.resumen_etiqueta or "Sobre la empresa" }}
+            </div>
+            {% if not tarjeta.tiene_resumen_ia %}
+            <button type="button" id="btn-nemotron" class="btn-nemotron-trigger" onclick="resumirConNemotron({{ tarjeta.empresa_id }})">
+              Analizar con Nemotron
+            </button>
+            {% endif %}
+          </div>
+          <p class="tinder-resumen-texto" id="resumen-texto-cuerpo">{{ tarjeta.resumen }}</p>
+        </div>
+
+        <details class="tinder-enlaces-details">
+          <summary>Enlaces y pistas rápidas</summary>
+          <div class="tinder-chips-row" id="chips-row">
+            {% if tarjeta.web %}
+            <a class="tinder-chip" href="{{ tarjeta.web }}" target="_blank" rel="noopener noreferrer">Web corporativa</a>
+            {% endif %}
+            {% if tarjeta.linkedin %}
+            <a class="tinder-chip linkedin" href="{{ tarjeta.linkedin }}" target="_blank" rel="noopener noreferrer">LinkedIn</a>
+            {% endif %}
+            {% if tarjeta.glassdoor %}
+            <a class="tinder-chip glassdoor" href="{{ tarjeta.glassdoor }}" target="_blank" rel="noopener noreferrer">Glassdoor</a>
+            {% endif %}
+            {% if tarjeta.empleados %}
+            <span class="tinder-chip empleados">{{ tarjeta.empleados }} empleados</span>
+            {% endif %}
+            {% if tarjeta.sedes %}
+            {% for sede in tarjeta.sedes %}
+            <span class="tinder-chip sede">{{ sede }}</span>
+            {% endfor %}
+            {% endif %}
+            {% if tarjeta.oferta_url %}
+            <a class="tinder-chip" href="{{ tarjeta.oferta_url }}" target="_blank" rel="noopener noreferrer">Oferta original</a>
+            {% endif %}
+            <a class="tinder-chip" href="https://www.google.com/search?q={{ tarjeta.empresa|urlencode }}+noticias&tbm=nws" target="_blank" rel="noopener noreferrer">Noticias</a>
+            <a class="tinder-chip" href="/empresa/{{ tarjeta.empresa_id }}">Ver ficha completa</a>
+          </div>
+        </details>
+      </article>
+    </div>
+
+    <form method="post" action="/triaje/votar" id="formulario-voto" class="triaje-acciones">
+      <input type="hidden" name="empresa_id" value="{{ tarjeta.empresa_id }}">
+      {% if tarjeta.oferta_id %}
+      <input type="hidden" name="oferta_id" value="{{ tarjeta.oferta_id }}">
+      {% endif %}
+      <input type="hidden" name="saltadas" value="{{ saltadas }}">
+      <input type="hidden" name="sevilla" value="{{ '1' if filtro_sevilla else '' }}">
+      <input type="hidden" name="remoto" value="{{ '1' if filtro_remoto else '' }}">
+      <input type="hidden" name="europa" value="{{ '1' if filtro_europa else '' }}">
+      <input type="hidden" name="datos" value="{{ '1' if filtro_datos else '' }}">
+      <input type="hidden" name="practicas" value="{{ '1' if filtro_practicas else '' }}">
+      <input type="hidden" name="primer_empleo" value="{{ '1' if filtro_primer_empleo else '' }}">
+      <input type="hidden" name="sin_senior" value="{{ '1' if filtro_sin_senior else '' }}">
+      <input type="hidden" name="con_oferta" value="{{ '1' if filtro_con_oferta else '' }}">
+      <input type="hidden" name="nov_may" value="{{ '1' if filtro_nov_may else '' }}">
+      <input type="hidden" name="idioma_ok" value="{{ '1' if filtro_idioma else '' }}">
+
+      <div class="triaje-botones-circulares">
+        <button type="submit" name="voto" value="dislike" id="btn-dislike" class="tinder-btn btn-tinder-dislike" title="Descartar empresa (← / A)">
+          <span class="tinder-circulo">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+          </span>
+          <span class="tinder-btn-label">Descartar</span>
+        </button>
+
+        <button type="submit" name="voto" value="saltar" id="btn-saltar" class="tinder-btn tinder-btn-secundario btn-tinder-skip" title="Saltar para después (↓ / S)">
+          <span class="tinder-circulo">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><polyline points="9 18 15 12 9 6"></polyline></svg>
+          </span>
+          <span class="tinder-btn-label">Saltar</span>
+        </button>
+
+        <button type="submit" name="voto" value="superlike" id="btn-superlike" class="tinder-btn tinder-btn-secundario btn-tinder-superlike" title="Marcar como favorita (↑ / W)">
+          <span class="tinder-circulo">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>
+          </span>
+          <span class="tinder-btn-label">Favorita</span>
+        </button>
+
+        <button type="submit" name="voto" value="like" id="btn-like" class="tinder-btn btn-tinder-like" title="Me gusta / Interesante (→ / D)">
+          <span class="tinder-circulo">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
+          </span>
+          <span class="tinder-btn-label">Me gusta</span>
+        </button>
+      </div>
+
+      {% if tarjeta.oferta_id %}
+      <button type="submit" name="voto" value="solo_empresa" id="btn-solo-empresa" class="btn-solo-empresa" title="No me interesa esta oferta, pero sí la empresa (E)">
+        Solo me interesa la empresa (E)
+      </button>
+      {% endif %}
+    </form>
+    {% else %}
+    <div class="tinder-vacio">
+      <h2>¡Cola de triaje al día!</h2>
+      {% if hay_filtros %}
+      <p>No quedan empresas pendientes con estos filtros. Puedes ampliar al siguiente escalón:</p>
+      <div class="tinder-vacio-botones">
+        {% if conteos_presets and conteos_presets.primer_empleo > 0 %}
+        <a class="btn-primary" href="/triaje?datos=1&primer_empleo=1&sevilla=1&remoto=1&con_oferta=1">Primer empleo ({{ conteos_presets.primer_empleo }})</a>
+        {% endif %}
+        {% if conteos_presets and conteos_presets.sin_senior > 0 %}
+        <a class="btn-primary" href="/triaje?datos=1&sin_senior=1&sevilla=1&remoto=1&con_oferta=1">Sin senior ({{ conteos_presets.sin_senior }})</a>
+        {% endif %}
+        {% if conteos_presets and conteos_presets.prospeccion_sevilla > 0 %}
+        <a class="btn-secondary" href="/triaje?sevilla=1&datos=1">Prospección local ({{ conteos_presets.prospeccion_sevilla }})</a>
+        {% endif %}
+        <a class="btn-secondary" href="/triaje">Ver todas</a>
+      </div>
+      {% else %}
+      <p>Has clasificado todas las empresas pendientes. Añade URLs o espera a la siguiente ingesta para ver más.</p>
+      <div class="tinder-vacio-botones">
+        <a class="btn-primary" href="/">Explorar empresas</a>
+        <a class="btn-secondary" href="/candidaturas">Ver Candidaturas</a>
+      </div>
+      {% endif %}
+    </div>
+    {% endif %}
+
+    <footer class="tinder-keyboard-bar">
+      <span><kbd>←</kbd> Descartar</span>
+      <span><kbd>↓</kbd> Saltar</span>
+      <span><kbd>↑</kbd> Favorita</span>
+      <span><kbd>→</kbd> Me gusta</span>
+      <span><kbd>E</kbd> Solo empresa</span>
+    </footer>
+  </main>
+
+  <script>
+    (function() {
+      var card = document.getElementById("tarjeta-activa");
+      var btnDislike = document.getElementById("btn-dislike");
+      var btnSaltar = document.getElementById("btn-saltar");
+      var btnSoloEmpresa = document.getElementById("btn-solo-empresa");
+      var btnLike = document.getElementById("btn-like");
+      var btnSuperlike = document.getElementById("btn-superlike");
+
+      window.resumirConNemotron = function(empresaId) {
+        var btn = document.getElementById("btn-nemotron");
+        var textoEl = document.getElementById("resumen-texto-cuerpo");
+        var labelEl = document.querySelector(".tinder-resumen-label");
+        var chipsRow = document.getElementById("chips-row");
+
+        var mostrarFallo = function(motivo) {
+          if (btn) {
+            btn.disabled = false;
+            btn.textContent = "Reintentar análisis";
+          }
+          if (labelEl) {
+            labelEl.textContent = "Sin resumen del modelo: " + motivo.slice(0, 140);
+            labelEl.title = motivo;
+          }
+          console.error("[triaje] " + motivo);
+        };
+        if (btn) {
+          btn.disabled = true;
+          btn.textContent = "Analizando con Nemotron...";
+        }
+        fetch("/triaje/resumir/" + empresaId, { method: "POST" })
+          .then(function(res) {
+            return res.text().then(function(crudo) {
+              var datos = null;
+              try { datos = JSON.parse(crudo); } catch (e) { datos = null; }
+              if (!datos) {
+                throw new Error("el servidor respondió " + res.status + " sin JSON: " + crudo.slice(0, 200));
+              }
+              if (!datos.ok && !datos.error) {
+                datos.error = "el servidor respondió " + res.status;
+              }
+              return datos;
+            });
+          })
+          .then(function(data) {
+            if (data.ok && data.resumen) {
+              if (textoEl) textoEl.innerText = data.resumen;
+              if (labelEl) labelEl.textContent = "Resumen Nemotron (GPU)";
+              if (btn) btn.style.display = "none";
+
+              if (chipsRow) {
+                if (data.linkedin && !chipsRow.querySelector(".linkedin")) {
+                  var liChip = document.createElement("a");
+                  liChip.className = "tinder-chip linkedin";
+                  liChip.href = data.linkedin;
+                  liChip.target = "_blank";
+                  liChip.rel = "noopener noreferrer";
+                  liChip.textContent = "LinkedIn";
+                  chipsRow.insertBefore(liChip, chipsRow.children[1] || null);
+                }
+                if (data.glassdoor && !chipsRow.querySelector(".glassdoor")) {
+                  var gdChip = document.createElement("a");
+                  gdChip.className = "tinder-chip glassdoor";
+                  gdChip.href = data.glassdoor;
+                  gdChip.target = "_blank";
+                  gdChip.rel = "noopener noreferrer";
+                  gdChip.textContent = "Glassdoor";
+                  var after = chipsRow.querySelector(".linkedin");
+                  chipsRow.insertBefore(gdChip, after ? after.nextSibling : chipsRow.children[1] || null);
+                }
+                if (data.empleados && !chipsRow.querySelector(".empleados")) {
+                  var empChip = document.createElement("span");
+                  empChip.className = "tinder-chip empleados";
+                  empChip.textContent = data.empleados + " empleados";
+                  chipsRow.appendChild(empChip);
+                }
+                if (data.sedes && data.sedes.length && !chipsRow.querySelector(".sede")) {
+                  data.sedes.forEach(function(sede) {
+                    var sedeChip = document.createElement("span");
+                    sedeChip.className = "tinder-chip sede";
+                    sedeChip.textContent = sede;
+                    chipsRow.appendChild(sedeChip);
+                  });
+                }
+              }
+            } else {
+              mostrarFallo(data.error || "el modelo no devolvió resumen");
+            }
+          })
+          .catch(function(err) {
+            mostrarFallo(err && err.message ? err.message : "no se pudo contactar con el servidor");
+          });
+      };
+
+      function animarYEnviar(btn, claseSwipe) {
+        if (!btn) return;
+        if (card && claseSwipe) {
+          card.classList.add(claseSwipe);
+          setTimeout(function() { btn.click(); }, 130);
+        } else {
+          btn.click();
+        }
+      }
+
+      /* Arrastre real (ratón y táctil) estilo app de citas */
+      if (card) {
+        var selloLike = document.getElementById("sello-like");
+        var selloDislike = document.getElementById("sello-dislike");
+        var selloFav = document.getElementById("sello-fav");
+        var arrastrando = false;
+        var inicioX = 0;
+        var inicioY = 0;
+        var deltaX = 0;
+        var deltaY = 0;
+
+        function actualizarSellos(dx, dy) {
+          var umbral = 110;
+          if (selloLike) selloLike.style.opacity = dx > 20 ? Math.min(1, dx / umbral) : 0;
+          if (selloDislike) selloDislike.style.opacity = dx < -20 ? Math.min(1, -dx / umbral) : 0;
+          if (selloFav) selloFav.style.opacity = (dy < -30 && Math.abs(dx) < 60) ? Math.min(1, -dy / umbral) : 0;
+        }
+
+        function soltarTarjeta() {
+          if (!arrastrando) return;
+          arrastrando = false;
+          card.classList.remove("arrastrando");
+          if (deltaX > 110) {
+            animarYEnviar(btnLike, "swipe-right");
+          } else if (deltaX < -110) {
+            animarYEnviar(btnDislike, "swipe-left");
+          } else if (deltaY < -110 && Math.abs(deltaX) < 70) {
+            animarYEnviar(btnSuperlike, "swipe-up");
+          } else {
+            card.style.transform = "";
+            actualizarSellos(0, 0);
+          }
+          deltaX = 0;
+          deltaY = 0;
+        }
+
+        card.addEventListener("pointerdown", function(e) {
+          if (e.button !== 0 && e.pointerType === "mouse") return;
+          if (e.target && e.target.closest("a, button, summary, details, input")) return;
+          arrastrando = true;
+          inicioX = e.clientX;
+          inicioY = e.clientY;
+          deltaX = 0;
+          deltaY = 0;
+          card.classList.add("arrastrando");
+          if (card.setPointerCapture) {
+            try { card.setPointerCapture(e.pointerId); } catch (_) {}
+          }
+        });
+
+        card.addEventListener("pointermove", function(e) {
+          if (!arrastrando) return;
+          deltaX = e.clientX - inicioX;
+          deltaY = e.clientY - inicioY;
+          var rotacion = deltaX * 0.05;
+          card.style.transform = "translate(" + deltaX + "px, " + (deltaY * 0.45) + "px) rotate(" + rotacion + "deg)";
+          actualizarSellos(deltaX, deltaY);
+        });
+
+        card.addEventListener("pointerup", soltarTarjeta);
+        card.addEventListener("pointercancel", soltarTarjeta);
+      }
+
+      document.addEventListener("keydown", function(e) {
+        if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA")) return;
+
+        if (e.key === "ArrowLeft" || e.key === "a" || e.key === "A") {
+          e.preventDefault();
+          animarYEnviar(btnDislike, "swipe-left");
+        } else if (e.key === "ArrowRight" || e.key === "d" || e.key === "D") {
+          e.preventDefault();
+          animarYEnviar(btnLike, "swipe-right");
+        } else if (e.key === "ArrowUp" || e.key === "w" || e.key === "W") {
+          e.preventDefault();
+          animarYEnviar(btnSuperlike, "swipe-up");
+        } else if (e.key === "ArrowDown" || e.key === "s" || e.key === "S") {
+          e.preventDefault();
+          animarYEnviar(btnSaltar, "swipe-down");
+        } else if ((e.key === "e" || e.key === "E") && btnSoloEmpresa) {
+          e.preventDefault();
+          animarYEnviar(btnSoloEmpresa, "swipe-right");
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

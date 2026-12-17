@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ejecuciones y coste · OpusAuspex</title>
+  <link rel="stylesheet" href="/estatico/estilos.css">
+</head>
+<body>
+  <a class="salto" href="#historial">Ir al historial</a>
+  {% set pagina_activa = "ejecuciones" %}
+  {% include "_nav.html" %}
+
+  <header class="cabecera">
+    <h1>Ejecuciones y coste</h1>
+    <p class="frase">{{ vista.resumen }}</p>
+    <div class="meta">
+      <span class="limite-mensual-barra">
+        Límite mensual configurado: {{ vista.limite_mensual_texto }} ({{ vista.gasto_mes_texto }} este mes)
+        <span class="barra-cobertura" aria-hidden="true">
+          <span class="relleno" style="width: {{ vista.porcentaje_limite_mes }}%"></span>
+        </span>
+      </span>
+    </div>
+    {% if vista.aviso_gasto %}
+    <p class="aviso" role="status">{{ vista.aviso_gasto }}</p>
+    {% endif %}
+  </header>
+
+  <form class="barra-filtros barra-filtros-fila" method="get" action="/ejecuciones">
+    <div class="campo">
+      <label for="filtro-tipo">Tipo</label>
+      <select id="filtro-tipo" name="tipo">
+        <option value="">Todos los tipos</option>
+        {% for t in tipos %}
+        <option value="{{ t }}"{% if vista.filtro_tipo == t %} selected{% endif %}>{{ etiquetas_tipo[t] }}</option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <div class="campo">
+      <label for="filtro-resultado">Resultado</label>
+      <select id="filtro-resultado" name="resultado">
+        <option value="">Todos los resultados</option>
+        {% for r in resultados %}
+        <option value="{{ r }}"{% if vista.filtro_resultado == r %} selected{% endif %}>{{ etiquetas_resultado[r] }}</option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <div class="acciones">
+      <button class="boton" type="submit">Filtrar</button>
+      {% if vista.filtros_activos %}
+      <a class="enlace" href="/ejecuciones">Quitar filtros</a>
+      {% endif %}
+    </div>
+  </form>
+
+  <main class="contenedor-ancho">
+    <section class="panel" aria-labelledby="titulo-meses">
+      <h2 id="titulo-meses">Consumo por mes</h2>
+      {% if vista.por_mes %}
+      <div class="tabla-envoltura tabla-corta">
+        <table class="tabla">
+          <caption class="visualmente-oculto">Consumo de tokens y coste agregado por mes.</caption>
+          <thead>
+            <tr>
+              <th scope="col">Mes</th>
+              <th scope="col" class="num">Ejecuciones</th>
+              <th scope="col" class="num">Correctas</th>
+              <th scope="col" class="num">Errores</th>
+              <th scope="col" class="num">Topes</th>
+              <th scope="col" class="num">Tasa error</th>
+              <th scope="col" class="num">Tokens entrada</th>
+              <th scope="col" class="num">Tokens salida</th>
+              <th scope="col" class="num">Coste</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for m in vista.por_mes %}
+            <tr>
+              <th scope="row">{{ m.mes }}</th>
+              <td class="num">{{ m.total }}</td>
+              <td class="num">{{ m.ok }}</td>
+              <td class="num">{{ m.errores }}</td>
+              <td class="num">{{ m.topes }}</td>
+              <td class="num">{{ m.tasa_error_texto }}</td>
+              <td class="num">{{ m.tokens_entrada_texto }}</td>
+              <td class="num">{{ m.tokens_salida_texto }}</td>
+              <td class="num">{{ m.coste_texto }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p class="vacio">No hay ejecuciones registradas todavía.</p>
+      {% endif %}
+    </section>
+
+    <section class="panel" aria-labelledby="titulo-tipos">
+      <h2 id="titulo-tipos">Desglose por tipo de tarea</h2>
+      {% if vista.por_tipo %}
+      <div class="tabla-envoltura tabla-corta">
+        <table class="tabla">
+          <caption class="visualmente-oculto">Totales y tasa de error por tipo de ejecución.</caption>
+          <thead>
+            <tr>
+              <th scope="col">Tipo</th>
+              <th scope="col" class="num">Ejecuciones</th>
+              <th scope="col" class="num">Correctas</th>
+              <th scope="col" class="num">Errores</th>
+              <th scope="col" class="num">Topes</th>
+              <th scope="col" class="num">Tasa error</th>
+              <th scope="col" class="num">Coste</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for t in vista.por_tipo %}
+            <tr>
+              <th scope="row">{{ t.tipo_texto }}</th>
+              <td class="num">{{ t.total }}</td>
+              <td class="num">{{ t.ok }}</td>
+              <td class="num">{{ t.errores }}</td>
+              <td class="num">{{ t.topes }}</td>
+              <td class="num">{{ t.tasa_error_texto }}</td>
+              <td class="num">{{ t.coste_texto }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p class="vacio">Sin actividad registrada por tipo.</p>
+      {% endif %}
+    </section>
+
+    <section class="panel" aria-labelledby="titulo-errores">
+      <h2 id="titulo-errores">Errores más frecuentes</h2>
+      {% if vista.errores_frecuentes %}
+      <div class="tabla-envoltura tabla-corta">
+        <table class="tabla">
+          <caption class="visualmente-oculto">Causas más repetidas en ejecuciones fallidas o cortadas por tope.</caption>
+          <thead>
+            <tr>
+              <th scope="col">Motivo</th>
+              <th scope="col" class="num">Veces</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for err in vista.errores_frecuentes %}
+            <tr>
+              <td>{{ err.mensaje }}</td>
+              <td class="num">{{ err.cantidad }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p class="vacio">No hay errores ni topes registrados.</p>
+      {% endif %}
+    </section>
+
+    <section id="historial" class="panel" aria-labelledby="titulo-recientes">
+      <h2 id="titulo-recientes">Últimas ejecuciones (hasta 100)</h2>
+      {% if vista.recientes %}
+      <div class="tabla-envoltura">
+        <table class="tabla">
+          <caption class="visualmente-oculto">Historial reciente de ejecuciones con empresa, tokens, coste y resultado.</caption>
+          <thead>
+            <tr>
+              <th scope="col">Fecha</th>
+              <th scope="col">Tipo</th>
+              <th scope="col">Empresa</th>
+              <th scope="col">Modelo</th>
+              <th scope="col" class="num">Tokens (ent / sal)</th>
+              <th scope="col" class="num">Páginas</th>
+              <th scope="col" class="num">Coste</th>
+              <th scope="col">Resultado</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for ej in vista.recientes %}
+            <tr>
+              <td>{{ ej.fecha_corta }}</td>
+              <td>{{ ej.tipo_texto }}</td>
+              <td class="empresa">
+                {% if ej.empresa_id and ej.empresa_nombre %}
+                <a href="/empresa/{{ ej.empresa_id }}">{{ ej.empresa_nombre }}</a>
+                {% else %}
+                <span class="secundario">—</span>
+                {% endif %}
+              </td>
+              <td>{{ ej.modelo or "—" }}</td>
+              <td class="num">{{ ej.tokens_texto }}</td>
+              <td class="num">{{ ej.paginas_leidas if ej.paginas_leidas is not none else "—" }}</td>
+              <td class="num">{{ ej.coste_texto }}</td>
+              <td>
+                <span class="etiqueta {{ ej.resultado_clase }}">{{ ej.resultado_texto }}</span>
+                {% if ej.error_corto %}
+                <span class="secundario">{{ ej.error_corto }}</span>
+                {% endif %}
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p class="vacio">Ninguna ejecución coincide con los filtros actuales.</p>
+      {% endif %}
+    </section>
+  </main>
+</body>
+</html>

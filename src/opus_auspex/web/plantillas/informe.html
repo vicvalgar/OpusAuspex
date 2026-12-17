@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Informe semanal · OpusAuspex</title>
+  <link rel="stylesheet" href="/estatico/estilos.css">
+</head>
+<body>
+  <a class="salto" href="#vencidos">Ir al informe</a>
+  {% set pagina_activa = "informe" %}
+  {% include "_nav.html" %}
+
+  <header class="cabecera">
+    <h1>Informe semanal</h1>
+    <p class="frase">{{ informe.resumen }}</p>
+    <p class="meta">
+      <span>Fecha del informe: {{ informe.hoy.isoformat() }}</span>
+      <span>Ventana de fechas límite: del {{ informe.hoy.isoformat() }} al {{ informe.hasta.isoformat() }}</span>
+      <a class="enlace" href="/informe.md">Guardar en Markdown</a>
+    </p>
+  </header>
+
+  <main class="contenedor-ancho">
+    <section id="vencidos" class="panel" aria-labelledby="titulo-vencidos">
+      <h2 id="titulo-vencidos">{{ titulos.vencidos }}</h2>
+      {% if informe.vencidos %}
+      <div class="tabla-envoltura tabla-corta">
+        <table class="tabla">
+          <caption class="visualmente-oculto">
+            Candidaturas abiertas cuyo próximo paso ya ha pasado, de la más atrasada a la menos.
+          </caption>
+          <thead>
+            <tr>
+              <th scope="col">Empresa</th>
+              <th scope="col">Estado</th>
+              <th scope="col">Próximo paso</th>
+              <th scope="col">Fecha</th>
+              <th scope="col">Retraso</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for paso in informe.vencidos %}
+            <tr>
+              <th scope="row" class="empresa">
+                <a href="/candidaturas/{{ paso.candidatura.id }}">{{ paso.candidatura.empresa }}</a>
+              </th>
+              <td><span class="etiqueta">{{ paso.candidatura.estado }}</span></td>
+              <td>{{ paso.candidatura.proximo_paso or "Sin próximo paso anotado" }}</td>
+              <td>{{ paso.candidatura.fecha_proximo_paso }}</td>
+              <td>{{ paso.texto }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p class="vacio">{{ vacios.vencidos }}</p>
+      {% endif %}
+    </section>
+
+    <section id="proximos-pasos" class="panel" aria-labelledby="titulo-proximos">
+      <h2 id="titulo-proximos">{{ titulos.proximos }}</h2>
+      {% if informe.proximos_pasos %}
+      <div class="tabla-envoltura tabla-corta">
+        <table class="tabla">
+          <caption class="visualmente-oculto">
+            Candidaturas abiertas con el próximo paso entre hoy y el final de la ventana.
+          </caption>
+          <thead>
+            <tr>
+              <th scope="col">Empresa</th>
+              <th scope="col">Estado</th>
+              <th scope="col">Próximo paso</th>
+              <th scope="col">Fecha</th>
+              <th scope="col">Falta</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for paso in informe.proximos_pasos %}
+            <tr>
+              <th scope="row" class="empresa">
+                <a href="/candidaturas/{{ paso.candidatura.id }}">{{ paso.candidatura.empresa }}</a>
+              </th>
+              <td><span class="etiqueta">{{ paso.candidatura.estado }}</span></td>
+              <td>{{ paso.candidatura.proximo_paso or "Sin próximo paso anotado" }}</td>
+              <td>{{ paso.candidatura.fecha_proximo_paso }}</td>
+              <td>{{ paso.texto }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p class="vacio">{{ vacios.proximos }}</p>
+      {% endif %}
+    </section>
+
+    <section id="ofertas" class="panel" aria-labelledby="titulo-ofertas">
+      <h2 id="titulo-ofertas">{{ titulos.ofertas }}</h2>
+      {% if informe.ofertas %}
+      <div class="tabla-envoltura tabla-corta">
+        <table class="tabla">
+          <caption class="visualmente-oculto">
+            Ofertas activas de empresas no descartadas cuya fecha límite cae dentro de la ventana.
+          </caption>
+          <thead>
+            <tr>
+              <th scope="col">Empresa</th>
+              <th scope="col">Oferta</th>
+              <th scope="col">Fecha límite</th>
+              <th scope="col">Falta</th>
+              <th scope="col">Enlace</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for oferta in informe.ofertas %}
+            <tr>
+              <th scope="row" class="empresa">
+                <a href="/empresa/{{ oferta.empresa_id }}">{{ oferta.empresa }}</a>
+              </th>
+              <td>{{ oferta.titulo }}</td>
+              <td>{{ oferta.fecha_limite }}</td>
+              <td>{{ oferta.texto_falta }}</td>
+              <td><a class="enlace" href="{{ oferta.url }}" target="_blank" rel="noopener noreferrer">Abrir la oferta</a></td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p class="vacio">{{ vacios.ofertas }}</p>
+      {% endif %}
+    </section>
+
+    <section id="pendientes" class="panel" aria-labelledby="titulo-pendientes">
+      <h2 id="titulo-pendientes">{{ titulos.pendientes }}</h2>
+      {% if informe.pendientes %}
+      <div class="tabla-envoltura tabla-corta">
+        <table class="tabla">
+          <caption class="visualmente-oculto">
+            Candidaturas abiertas, con lo que hay que atender antes primero.
+          </caption>
+          <thead>
+            <tr>
+              <th scope="col">Empresa</th>
+              <th scope="col">Estado</th>
+              <th scope="col">Próximo paso</th>
+              <th scope="col">Fecha</th>
+              <th scope="col">Contacto</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for candidatura in informe.pendientes %}
+            <tr>
+              <th scope="row" class="empresa">
+                <a href="/candidaturas/{{ candidatura.id }}">{{ candidatura.empresa }}</a>
+              </th>
+              <td><span class="etiqueta">{{ candidatura.estado }}</span></td>
+              <td>{{ candidatura.proximo_paso or "Sin próximo paso anotado" }}</td>
+              <td>
+                {% if candidatura.fecha_proximo_paso %}{{ candidatura.fecha_proximo_paso }}{% else %}<span class="secundario">Sin fecha</span>{% endif %}
+              </td>
+              <td>{{ candidatura.contacto or "Sin contacto" }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p class="vacio">{{ vacios.pendientes }}</p>
+      {% endif %}
+    </section>
+
+    <section id="sin-respuesta" class="panel" aria-labelledby="titulo-sin-respuesta">
+      <h2 id="titulo-sin-respuesta">{{ titulos.sin_respuesta }}</h2>
+      {% if informe.sin_respuesta %}
+      <div class="tabla-envoltura tabla-corta">
+        <table class="tabla">
+          <caption class="visualmente-oculto">
+            Candidaturas enviadas hace tiempo y todavía sin contestación.
+          </caption>
+          <thead>
+            <tr>
+              <th scope="col">Empresa</th>
+              <th scope="col">Contacto</th>
+              <th scope="col">Fecha de contacto</th>
+              <th scope="col">Espera</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for paso in informe.sin_respuesta %}
+            <tr>
+              <th scope="row" class="empresa">
+                <a href="/candidaturas/{{ paso.candidatura.id }}">{{ paso.candidatura.empresa }}</a>
+              </th>
+              <td>{{ paso.candidatura.contacto or "Sin contacto" }}</td>
+              <td>{{ paso.candidatura.fecha_contacto }}</td>
+              <td>{{ paso.texto }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p class="vacio">{{ vacios.sin_respuesta }}</p>
+      {% endif %}
+    </section>
+
+    <section id="sin-proximo-paso" class="panel" aria-labelledby="titulo-sin-paso">
+      <h2 id="titulo-sin-paso">{{ titulos.sin_paso }}</h2>
+      {% if informe.sin_proximo_paso %}
+      <div class="tabla-envoltura tabla-corta">
+        <table class="tabla">
+          <caption class="visualmente-oculto">
+            Candidaturas abiertas sin fecha de próximo paso: un hueco de seguimiento.
+          </caption>
+          <thead>
+            <tr>
+              <th scope="col">Empresa</th>
+              <th scope="col">Estado</th>
+              <th scope="col">Notas</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for candidatura in informe.sin_proximo_paso %}
+            <tr>
+              <th scope="row" class="empresa">
+                <a href="/candidaturas/{{ candidatura.id }}">{{ candidatura.empresa }}</a>
+              </th>
+              <td><span class="etiqueta">{{ candidatura.estado }}</span></td>
+              <td>{{ candidatura.notas or "" }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p class="vacio">{{ vacios.sin_paso }}</p>
+      {% endif %}
+    </section>
+  </main>
+</body>
+</html>

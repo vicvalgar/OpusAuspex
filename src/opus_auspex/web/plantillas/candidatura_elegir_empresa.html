@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Nueva candidatura · OpusAuspex</title>
+  <link rel="stylesheet" href="/estatico/estilos.css">
+</head>
+<body>
+  <a class="salto" href="#formulario">Ir al formulario</a>
+
+  <header class="cabecera">
+    <p class="volver"><a class="enlace" href="/candidaturas">Candidaturas</a></p>
+    <h1>Nueva candidatura</h1>
+    <p class="frase">
+      Primero elige la empresa: las ofertas que se pueden asociar son las suyas.
+    </p>
+  </header>
+
+  <main class="contenedor-ancho">
+    {% if errores %}
+    <div class="error" role="alert">
+      <p class="error-titulo">No se guardó nada. Corrige esto:</p>
+      <ul class="lista">
+        {% for error in errores %}<li>{{ error }}</li>{% endfor %}
+      </ul>
+    </div>
+    {% endif %}
+
+    {% if empresas %}
+    <form id="formulario" class="formulario" method="get" action="/candidaturas/nueva">
+      <label for="campo-empresa">Empresa</label>
+      <select id="campo-empresa" name="empresa_id" required>
+        <option value="">Elige una empresa</option>
+        {% for empresa in empresas %}
+        <option value="{{ empresa.id }}">{{ empresa.nombre }}</option>
+        {% endfor %}
+      </select>
+      <div class="acciones">
+        <button class="boton" type="submit">Elegir empresa</button>
+      </div>
+    </form>
+    {% else %}
+    <p class="vacio">
+      No hay ninguna empresa en la base. Investiga alguna primero: una candidatura
+      siempre va asociada a una empresa.
+    </p>
+    {% endif %}
+  </main>
+</body>
+</html>

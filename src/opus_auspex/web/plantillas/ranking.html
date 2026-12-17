@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Explorar empresas · OpusAuspex</title>
+  <link rel="stylesheet" href="/estatico/estilos.css">
+</head>
+<body>
+  <a class="salto" href="#ranking">Ir a la lista de empresas</a>
+  {% set pagina_activa = "ranking" %}
+  {% include "_nav.html" %}
+
+  <p class="visualmente-oculto" role="status" id="estado-panel"></p>
+
+  <header class="cabecera">
+    <div class="cabecera-fila">
+      <div>
+        <h1>Explorar empresas</h1>
+        <p class="frase">{{ resumen }}</p>
+      </div>
+      {% if pendientes %}
+      <p class="pendientes">
+        {% if filtros.sin_evaluar %}
+        <a class="enlace" href="{{ enlace_sin_evaluar }}">Ver solo las evaluadas</a>
+        {% else %}
+        <a class="enlace" href="{{ enlace_sin_evaluar }}">Ver las {{ pendientes }} sin evaluar</a>
+        {% endif %}
+      </p>
+      {% endif %}
+    </div>
+
+    {% if aviso_vencidos or aviso_gasto or aviso_recordatorios %}
+    <div class="avisos-barra">
+      {% if aviso_vencidos %}
+      <p class="aviso">
+        <a class="enlace" href="/candidaturas">{{ aviso_vencidos }}</a>
+      </p>
+      {% endif %}
+      {% if aviso_gasto %}
+      <p class="aviso" id="aviso-gasto">
+        <a class="enlace" href="/ejecuciones">{{ aviso_gasto }}</a>
+      </p>
+      {% endif %}
+      {% if aviso_recordatorios %}
+      <p class="aviso" id="aviso-recordatorios">
+        <a class="enlace" href="/recordatorios">{{ aviso_recordatorios }}</a>
+        {% if recordatorios_pendientes %}
+        —
+        {% for rec in recordatorios_pendientes %}
+          {% if rec.url %}
+          <a class="enlace" href="{{ rec.url }}" target="_blank" rel="noopener noreferrer">{{ rec.nombre }}</a>{% if not loop.last %}, {% endif %}
+          {% else %}
+          <span>{{ rec.nombre }}</span>{% if not loop.last %}, {% endif %}
+          {% endif %}
+        {% endfor %}
+        {% endif %}
+      </p>
+      {% endif %}
+    </div>
+    {% endif %}
+  </header>
+
+  {# Buscador protagonista + chips rápidos de 1 clic + filtros avanzados plegables #}
+  <form class="barra-filtros" method="get" action="/">
+    <div class="buscador-hero">
+      <div class="buscador-input-wrap">
+        <svg class="buscador-icono" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="11" cy="11" r="8"></circle>
+          <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+        </svg>
+        <label class="visualmente-oculto" for="filtro-texto">Buscar empresa o puesto</label>
+        <input id="filtro-texto" type="search" name="q" placeholder="Buscar empresa, puesto o ciudad…" value="{{ filtros.texto or '' }}">
+      </div>
+
+      <div class="buscador-acciones">
+        <button class="boton" type="submit">Buscar</button>
+        {% if filtros.activos() %}
+        <a class="enlace" href="/">Limpiar</a>
+        {% endif %}
+        <details class="menu-exportar">
+          <summary class="enlace-menu">Exportar</summary>
+          <div class="menu-exportar-lista">
+            <a class="enlace" href="{{ enlace_csv }}">Exportar a CSV</a>
+            <a class="enlace" href="{{ enlace_excel }}">Exportar a Excel</a>
+            {% if filtros.activos() %}
+            <a class="enlace" href="/exportar.csv">Exportar todo, sin filtros</a>
+            {% endif %}
+          </div>
+        </details>
+      </div>
+    </div>
+
+    <div class="chips-rapidos" aria-label="Atajos de filtrado">
+      <a class="chip-filtro{% if not filtros.activos() %} activo{% endif %}" href="/">Todas</a>
+      <a class="chip-filtro{% if filtros.banda == 'Prioridad alta' %} activo{% endif %}" href="/?banda=Prioridad+alta">Prioridad alta</a>
+      <a class="chip-filtro{% if filtros.banda == 'Candidatar' %} activo{% endif %}" href="/?banda=Candidatar">Candidatar</a>
+      <a class="chip-filtro{% if filtros.nivel == 'practicas' %} activo{% endif %}" href="/?nivel=practicas">Prácticas / beca</a>
+      <a class="chip-filtro{% if filtros.modalidad == 'Remoto' %} activo{% endif %}" href="/?modalidad=Remoto">Remoto</a>
+      <a class="chip-filtro{% if filtros.solo_activas %} activo{% endif %}" href="/?solo_activas=1">Con oferta activa</a>
+    </div>
+
+    {% set total_filtros_panel = filtros.avanzados_activos + (1 if filtros.banda else 0) + (1 if filtros.nivel else 0) %}
+    <details class="filtros-mas"{% if total_filtros_panel > 0 %} open{% endif %}>
+      <summary>Filtros{% if total_filtros_panel %} ({{ total_filtros_panel }} activos){% endif %}</summary>
+      <div class="filtros-mas-rejilla">
+        <div class="campo">
+          <label for="filtro-banda">Banda</label>
+          <select id="filtro-banda" name="banda">
+            <option value="">Todas</option>
+            {% for banda in bandas %}
+            <option value="{{ banda }}"{% if filtros.banda == banda %} selected{% endif %}>{{ banda }}</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="campo">
+          <label for="filtro-nivel">Nivel</label>
+          <select id="filtro-nivel" name="nivel">
+            <option value="">Todos</option>
+            <option value="practicas"{% if filtros.nivel == "practicas" %} selected{% endif %}>Prácticas / becas / trainee</option>
+            <option value="entrada"{% if filtros.nivel == "entrada" %} selected{% endif %}>Prácticas + junior</option>
+          </select>
+        </div>
+
+        <div class="campo">
+          <label for="filtro-track">Track</label>
+          <select id="filtro-track" name="track">
+            <option value="">Ofertas y prospección</option>
+            <option value="oferta"{% if filtros.track == "oferta" %} selected{% endif %}>Solo ofertas</option>
+            <option value="prospeccion"{% if filtros.track == "prospeccion" %} selected{% endif %}>Solo prospección</option>
+          </select>
+        </div>
+
+        <div class="campo">
+          <label for="filtro-sector">Sector</label>
+          <select id="filtro-sector" name="sector">
+            <option value="">Todos los sectores</option>
+            {% for sector in sectores %}
+            <option value="{{ sector }}"{% if filtros.sector == sector %} selected{% endif %}>{{ sector }}</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="campo">
+          <label for="filtro-modalidad">Modalidad</label>
+          <select id="filtro-modalidad" name="modalidad">
+            <option value="">Todas las modalidades</option>
+            {% for modalidad in modalidades %}
+            <option value="{{ modalidad }}"{% if filtros.modalidad == modalidad %} selected{% endif %}>{{ modalidad }}</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="campo">
+          <label for="filtro-ubicacion">Ubicación de la oferta</label>
+          <input id="filtro-ubicacion" type="search" name="ubicacion" value="{{ filtros.ubicacion or '' }}" placeholder="Ej: Sevilla, Madrid, usa">
+        </div>
+
+        <div class="campo">
+          <label for="filtro-nota">Nota mínima</label>
+          <input id="filtro-nota" type="number" name="nota_min" min="0" max="10" step="0.1"
+                 inputmode="decimal" value="{{ filtros.nota_min if filtros.nota_min is not none else '' }}">
+        </div>
+
+        <div class="campo">
+          <label for="filtro-cobertura">Cobertura mín. (%)</label>
+          <input id="filtro-cobertura" type="number" name="cobertura_min" min="0" max="100" step="5"
+                 inputmode="numeric" value="{{ filtros.cobertura_min|int if filtros.cobertura_min is not none else '' }}">
+        </div>
+
+        <label class="casilla" for="filtro-sin-evaluar">
+          <input id="filtro-sin-evaluar" type="checkbox" name="sin_evaluar" value="1"{% if filtros.sin_evaluar %} checked{% endif %}>
+          Incluir las que están sin evaluar
+        </label>
+
+        <label class="casilla" for="filtro-solo-activas">
+          <input id="filtro-solo-activas" type="checkbox" name="solo_activas" value="1"{% if filtros.solo_activas %} checked{% endif %}>
+          Solo con oferta activa
+        </label>
+      </div>
+    </details>
+  </form>
+
+  <main class="contenedor-ranking" id="contenedor-ranking">
+    <section id="ranking" class="panel" aria-labelledby="titulo-ranking">
+      <h2 id="titulo-ranking" class="visualmente-oculto">Empresas evaluadas</h2>
+
+      {% if aviso_versiones %}
+      <p class="aviso">{{ aviso_versiones }}</p>
+      {% endif %}
+
+      {% if filas %}
+      {% for grupo in grupos %}
+      <section class="seccion-banda {{ grupo.clase }}" id="{{ grupo.clase }}" aria-labelledby="titulo-{{ grupo.clase }}">
+        <div class="seccion-cabecera">
+          <h2 id="titulo-{{ grupo.clase }}">{{ grupo.banda }} ({{ grupo.total }})</h2>
+        </div>
+        <div class="tabla-envoltura">
+          <table class="tabla tabla-ranking">
+            <caption class="visualmente-oculto">{{ grupo.caption }}</caption>
+            <thead>
+              <tr>
+                <th scope="col" class="col-empresa">Empresa</th>
+                <th scope="col" class="col-sector">Sector</th>
+                <th scope="col" class="col-oferta">Mejor oferta</th>
+                <th scope="col" class="num col-nota">Nota</th>
+                <th scope="col" class="num col-cobertura">Cobertura</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for fila in grupo.filas %}
+              <tr>
+                <th scope="row" class="empresa"{% if fila.justificacion and not fila.justificacion_texto %} title="{{ fila.justificacion }}"{% endif %}>
+                  <a class="empresa-boton" href="/empresa/{{ fila.empresa_id }}"
+                     aria-expanded="false" aria-controls="detalle-drawer">{{ fila.empresa }}</a>
+                  {% if fila.favorita %}<span class="etiqueta">Favorita</span>{% endif %}
+                  {% if fila.descartada %}<span class="etiqueta">Descartada</span>{% endif %}
+                  {% if fila.justificacion_texto %}
+                  <details class="justificacion-detalle">
+                    <summary class="secundario justificacion">{{ fila.justificacion_texto }}</summary>
+                    <p class="justificacion-completa">{{ fila.justificacion }}</p>
+                  </details>
+                  {% endif %}
+                  {% if fila.descartada and fila.motivo_descarte %}<span class="secundario">{{ fila.motivo_descarte }}</span>{% endif %}
+                </th>
+                <td>{{ fila.sector_texto }}</td>
+                <td>
+                  {% if fila.oferta_titulo %}
+                  <a href="{{ fila.oferta_url }}" target="_blank" rel="noopener noreferrer">{{ fila.oferta_titulo }}</a>
+                  {% if fila.nivel_texto %}<span class="etiqueta">{{ fila.nivel_texto }}</span>{% endif %}
+                  {% if fila.oferta_publicada_por_agencia %}<span class="etiqueta etiqueta-agencia">{{ fila.agencia_texto }}</span>{% endif %}
+                  {% if fila.oferta_estado or fila.num_ofertas_activas > 1 %}
+                  <span class="secundario">
+                    {{ fila.oferta_estado or "Oferta" }}{% if fila.num_ofertas_activas > 1 %} · {{ fila.num_ofertas_activas }} activas{% elif fila.num_ofertas_activas == 1 and fila.num_ofertas > 1 %} · 1 activa de {{ fila.num_ofertas }}{% endif %}
+                  </span>
+                  {% endif %}
+                  {% elif fila.tipo_objetivo == "prospeccion" %}
+                  <span class="secundario">Prospección · Sin oferta publicada</span>
+                  {% else %}
+                  <span class="secundario">Sin oferta registrada</span>
+                  {% endif %}
+                </td>
+                <td class="num">
+                  {% if fila.nota_encaje is not none %}
+                  <span class="nota">{{ fila.nota_texto }}</span>
+                  {% else %}
+                  <span class="secundario">{{ fila.nota_texto }}</span>
+                  {% endif %}
+                </td>
+                <td class="num" title="Confianza: {{ fila.confianza_global or 'Sin evaluar' }}">
+                  {% if fila.cobertura_porcentaje is not none %}
+                  <span class="cobertura-celda">
+                    <span class="barra-cobertura" aria-hidden="true">
+                      <span class="relleno" style="width: {{ fila.cobertura_porcentaje }}%"></span>
+                      <span class="umbral"></span>
+                    </span>
+                    {{ fila.cobertura_texto }}
+                  </span>
+                  {% else %}
+                  <span class="secundario">{{ fila.cobertura_texto }}</span>
+                  {% endif %}
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </section>
+      {% endfor %}
+      {% else %}
+      <p class="vacio">{{ texto_vacio }}</p>
+      {% endif %}
+    </section>
+  </main>
+
+  <div id="velo-drawer" class="velo-drawer" hidden></div>
+  <aside id="detalle-drawer" class="drawer-detalle" role="dialog" aria-modal="true" aria-labelledby="detalle-titulo" hidden></aside>
+
+  <script>
+    (function () {
+      "use strict";
+
+      var estado = document.getElementById("estado-panel");
+      var velo = document.getElementById("velo-drawer");
+      var drawer = document.getElementById("detalle-drawer");
+      if (!estado || !velo || !drawer) {
+        return;
+      }
+
+      var activa = null;
+      var peticion = 0;
+
+      function anunciar(texto) {
+        estado.textContent = texto;
+      }
+
+      function nombreDe(boton) {
+        return boton.textContent.trim();
+      }
+
+      function botonDe(fila) {
+        return fila ? fila.querySelector(".empresa-boton") : null;
+      }
+
+      function limpiarEstadoFila() {
+        if (!activa) {
+          return;
+        }
+        activa.removeAttribute("data-seleccionada");
+        var boton = botonDe(activa);
+        if (boton) {
+          boton.setAttribute("aria-expanded", "false");
+        }
+      }
+
+      function cerrar(devolverFoco) {
+        peticion += 1;
+        drawer.hidden = true;
+        velo.hidden = true;
+        drawer.innerHTML = "";
+        var filaPrevia = activa;
+        limpiarEstadoFila();
+        activa = null;
+        if (devolverFoco && filaPrevia) {
+          var boton = botonDe(filaPrevia);
+          if (boton) {
+            boton.focus();
+          }
+        }
+        anunciar("Ficha cerrada.");
+      }
+
+      function abrir(boton) {
+        var empresa = boton.closest("tr");
+        var eraLaMisma = !drawer.hidden && activa === empresa;
+        if (eraLaMisma) {
+          cerrar(true);
+          return;
+        }
+
+        limpiarEstadoFila();
+        activa = empresa;
+        if (empresa) {
+          empresa.setAttribute("data-seleccionada", "true");
+        }
+        boton.setAttribute("aria-expanded", "true");
+
+        velo.hidden = false;
+        drawer.hidden = false;
+        drawer.setAttribute("aria-busy", "true");
+        drawer.innerHTML = '<p class="cargando">Cargando la ficha…</p>';
+        drawer.scrollTop = 0;
+        anunciar("Cargando la ficha de " + nombreDe(boton) + ".");
+
+        var actual = (peticion += 1);
+        fetch(boton.getAttribute("href") + "/panel", {
+          headers: { "Accept": "text/html" },
+          credentials: "same-origin"
+        })
+          .then(function (respuesta) {
+            if (!respuesta.ok) {
+              throw new Error("HTTP " + respuesta.status);
+            }
+            return respuesta.text();
+          })
+          .then(function (html) {
+            if (actual !== peticion) {
+              return;
+            }
+            drawer.removeAttribute("aria-busy");
+            drawer.innerHTML = html;
+            var titulo = drawer.querySelector("#detalle-titulo");
+            anunciar(
+              "Ficha de " + (titulo ? titulo.textContent.trim() : nombreDe(boton)) +
+              " abierta en el panel lateral. Pulsa Escape para cerrarla."
+            );
+            if (titulo) {
+              titulo.focus();
+            }
+          })
+          .catch(function () {
+            if (actual !== peticion) {
+              return;
+            }
+            drawer.removeAttribute("aria-busy");
+            drawer.innerHTML =
+              '<div class="detalle-cabecera">' +
+                '<h2 id="detalle-titulo" tabindex="-1">No se pudo cargar</h2>' +
+                '<button class="boton boton-secundario boton-pequeno" type="button" data-cerrar-panel>Cerrar</button>' +
+              '</div>' +
+              '<p class="aviso">No se pudo cargar la ficha aquí. ' +
+              '<a class="enlace" href="' + boton.getAttribute("href") +
+              '">Ver la ficha completa</a></p>';
+            anunciar("No se pudo cargar la ficha.");
+          });
+      }
+
+      document.addEventListener("click", function (evento) {
+        var objetivo = evento.target && evento.target.closest ? evento.target : null;
+        if (!objetivo) {
+          return;
+        }
+
+        if (objetivo === velo || objetivo.closest("[data-cerrar-panel]")) {
+          evento.preventDefault();
+          cerrar(true);
+          return;
+        }
+
+        var enlace = objetivo.closest(".empresa-boton");
+        if (enlace) {
+          if (evento.metaKey || evento.ctrlKey || evento.shiftKey ||
+              evento.altKey || evento.button !== 0) {
+            return;
+          }
+          evento.preventDefault();
+          abrir(enlace);
+          return;
+        }
+
+        if (objetivo.closest("a, details, summary, button, input, select, textarea, label")) {
+          return;
+        }
+        var fila = objetivo.closest("#ranking tbody tr");
+        if (!fila) {
+          return;
+        }
+        var boton = botonDe(fila);
+        if (boton) {
+          abrir(boton);
+        }
+      });
+
+      document.addEventListener("keydown", function (evento) {
+        if (evento.key !== "Escape" || drawer.hidden) {
+          return;
+        }
+        evento.preventDefault();
+        cerrar(true);
+      });
+    })();
+  </script>
+</body>
+</html>

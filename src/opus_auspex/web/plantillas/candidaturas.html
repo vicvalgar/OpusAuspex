@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Candidaturas · OpusAuspex</title>
+  <link rel="stylesheet" href="/estatico/estilos.css">
+</head>
+<body>
+  <a class="salto" href="#candidaturas">Ir a las candidaturas</a>
+  {% set pagina_activa = "candidaturas" %}
+  {% include "_nav.html" %}
+
+  <header class="cabecera">
+    <h1>Candidaturas</h1>
+    <p class="frase">{{ resumen }}</p>
+    <p class="meta">
+      <a class="enlace" href="/candidaturas/nueva">Nueva candidatura</a>
+      <a class="enlace" href="/informe">Ver el informe semanal</a>
+    </p>
+  </header>
+
+  <main class="contenedor-ancho">
+    {% if vencidos %}
+    <section id="aviso-vencidos" class="aviso" aria-labelledby="titulo-vencidos">
+      <h2 id="titulo-vencidos">Próximos pasos vencidos</h2>
+      <ul class="lista">
+        {% for paso in vencidos %}
+        <li>
+          <a class="enlace" href="/candidaturas/{{ paso.candidatura.id }}">{{ paso.candidatura.empresa }}</a>
+          <span class="secundario">{{ paso.candidatura.proximo_paso }}. {{ paso.candidatura.fecha_proximo_paso }}. {{ paso.texto }}.</span>
+        </li>
+        {% endfor %}
+      </ul>
+    </section>
+    {% endif %}
+    <section id="candidaturas" class="panel" aria-labelledby="titulo-candidaturas">
+      <h2 id="titulo-candidaturas" class="visualmente-oculto">Candidaturas registradas</h2>
+
+      {% if candidaturas %}
+      <div class="tabla-envoltura">
+        <table class="tabla tabla-candidaturas">
+          <caption class="visualmente-oculto">
+            Cada candidatura con su estado y su próximo paso. El estado se cambia en la
+            propia fila; el resto de campos, con el enlace de editar.
+          </caption>
+          <thead>
+            <tr>
+              <th scope="col">Empresa</th>
+              <th scope="col">Oferta</th>
+              <th scope="col">Estado</th>
+              <th scope="col">Contacto</th>
+              <th scope="col">Próximo paso</th>
+              <th scope="col">Notas</th>
+              <th scope="col">Cambiar estado</th>
+              <th scope="col">Editar</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for candidatura in candidaturas %}
+            <tr>
+              <th scope="row" class="empresa">
+                <a href="/empresa/{{ candidatura.empresa_id }}">{{ candidatura.empresa }}</a>
+              </th>
+              <td>
+                {% if candidatura.oferta_titulo %}
+                {{ candidatura.oferta_titulo }}
+                {% else %}
+                <span class="secundario">Sin oferta: candidatura espontánea</span>
+                {% endif %}
+              </td>
+              <td><span class="etiqueta">{{ candidatura.estado }}</span></td>
+              <td>
+                {% if candidatura.contacto %}{{ candidatura.contacto }}{% else %}<span class="secundario">Sin contacto</span>{% endif %}
+                {% if candidatura.fecha_contacto %}
+                <span class="secundario">Contacto el {{ candidatura.fecha_contacto }}</span>
+                {% endif %}
+              </td>
+              <td>
+                {% if candidatura.proximo_paso %}{{ candidatura.proximo_paso }}{% else %}<span class="secundario">Sin próximo paso</span>{% endif %}
+                {% if candidatura.fecha_proximo_paso %}
+                <span class="secundario">{{ candidatura.fecha_proximo_paso }}</span>
+                {% endif %}
+              </td>
+              <td class="celda-notas">{{ candidatura.notas or "" }}</td>
+              <td>
+                <form class="formulario-en-linea" method="post" action="/candidaturas/{{ candidatura.id }}">
+                  <input type="hidden" name="volver" value="/candidaturas">
+                  <label class="visualmente-oculto" for="estado-{{ candidatura.id }}">Estado de {{ candidatura.empresa }}</label>
+                  <select id="estado-{{ candidatura.id }}" name="estado">
+                    {% for estado in estados %}
+                    <option value="{{ estado }}"{% if estado == candidatura.estado %} selected{% endif %}>{{ estado }}</option>
+                    {% endfor %}
+                  </select>
+                  <button class="boton boton-pequeno" type="submit">Guardar estado</button>
+                </form>
+              </td>
+              <td><a class="enlace" href="/candidaturas/{{ candidatura.id }}">Editar</a></td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p class="vacio">{{ texto_vacio }}</p>
+      {% endif %}
+    </section>
+  </main>
+</body>
+</html>

@@ -1,0 +1,353 @@
+# Fuentes que el agente puede usar.
+#
+# `dominios` es la lista de dominios que `leer_url` acepta para esa fuente.
+# El código comprueba el dominio ANTES de descargar: si no está en ninguna
+# lista, no se descarga. No es una convención, es un control.
+#
+# Revisar términos de uso y robots.txt de cada fuente antes de activarla.
+version: 2
+
+politica:
+  allowlist_estricta: true          # leer_url rechaza cualquier dominio no listado
+  robots_si_falla: denegar          # si no se puede leer robots.txt, no se descarga
+  robots_cache_horas: 24
+  rate_limit_por_dominio_seg: 1     # máximo 1 petición por segundo por dominio
+  reintentos: 2                     # solo en 429, 5xx y timeout
+  backoff_seg: [2, 8]
+  timeout_seg: 20
+  cache_dias: 7
+  # Tope de texto que se guarda y se devuelve por página leída. NO es el tope
+  # del contexto del modelo: eso lo acota `max_caracteres_contexto` de
+  # config/precios.yaml (12.000), así que subir este no infla el prompt, solo
+  # deja de perder información antes de tiempo. Con 40.000 la tabla de empresas
+  # de Sevilla Tech Park (72.327 caracteres de texto) se cortaba a mitad y se
+  # perdían 232 de sus 568 empresas; con 120.000 cabe entera y sigue habiendo
+  # margen para páginas más largas (la mayor medida del proyecto son esos 72.327).
+  max_caracteres_por_pagina: 120000
+  # Cuántas páginas candidatas ("quiénes somos", "empleo") se le ofrecen al
+  # agente al leer la raíz de un sitio. Es una pista, no una descarga: se listan
+  # y el modelo decide cuál abrir con el presupuesto de páginas que ya tiene.
+  max_paginas_candidatas: 6
+  # Rutas de entrada que se prueban cuando la raíz de la web resuelta da 404.
+  rutas_de_entrada: ["/es/", "/es-es/", "/es", "/contacto"]
+  # Códigos de país fuera de España descartados por el filtro de dominio.
+  # Los genéricos (`com`, `net`, `org`, `eu`, `io`) y `es` siguen permitidos.
+  tlds_de_otros_paises: [in, cl, mx, ar, co, pe, kr, cn, ru, br, it, fr, de, pt, ma, us]
+  # Marcas de "página no encontrada" que `leer_url` busca al PRINCIPIO del texto
+  # extraído (S6). Un sitio puede responder HTTP 200 con su página de error: en
+  # la corrida end-to-end, `https://databay.com` y `https://databay.com/about`
+  # devolvieron 200 con "404: This page could not be found", el modelo la tomó
+  # por una fuente y citó dos campos contra ella. Solo se miran los primeros
+  # caracteres, para que un artículo que menciona "404" más abajo no se
+  # descarte. En minúsculas y sin tildes: la comparación normaliza igual.
+  # Sin el número suelto "404": una nota de prensa que empieza "404 empleados y
+  # 12 oficinas" es una página buena, y el marcador la tiraba. Las frases de
+  # abajo sí son inequívocas; la de Databay entra por "this page could not be
+  # found".
+  marcadores_pagina_inexistente:
+    - "page not found"
+    - "this page could not be found"
+    - "página no encontrada"
+    - "pagina no encontrada"
+    - "no se ha encontrado la página"
+    - "no se ha encontrado la pagina"
+  user_agent: "opus-auspex/1.0 (+https://github.com/your-handle/OpusAuspex)"
+
+oficiales:            # prioridad 1 para reputación y conflictos
+  - nombre: BOE / BORME
+    uso: "hechos societarios, sanciones publicadas"
+    dominios: [boe.es, www.boe.es]
+  - nombre: CNMC
+    uso: "sanciones"
+    dominios: [cnmc.es, www.cnmc.es]
+  - nombre: AEPD
+    uso: "sanciones"
+    dominios: [aepd.es, www.aepd.es]
+  - nombre: CNMV
+    uso: "hechos relevantes"
+    dominios: [cnmv.es, www.cnmv.es]
+  - nombre: Registro Mercantil
+    uso: "cuentas anuales"
+    dominios: [registradores.org, www.registradores.org]
+  - nombre: Memorias anuales / EINF / informes de sostenibilidad
+    uso: "plantilla, edad media, finanzas"
+    dominios: []                    # se leen desde el dominio de cada empresa
+  - nombre: Webs corporativas y páginas de empleo
+    uso: "ofertas, programas de prácticas"
+    dominios: []                    # se resuelven en tiempo de ejecución
+
+prensa:               # prioridad 2
+  - {nombre: Expansión, dominios: [expansion.com, www.expansion.com]}
+  - {nombre: Cinco Días, dominios: [cincodias.elpais.com]}
+  - {nombre: El Economista, dominios: [eleconomista.es, www.eleconomista.es]}
+  - {nombre: Europa Press, dominios: [europapress.es, www.europapress.es]}
+  - {nombre: Diario de Sevilla, dominios: [diariodesevilla.es, www.diariodesevilla.es]}
+  - {nombre: ABC Sevilla, dominios: [abc.es, www.abc.es, sevilla.abc.es]}
+  - {nombre: Prensa sectorial, dominios: []}   # se añade caso por caso
+
+plataformas_permitidas:   # solo páginas públicas, con rate limit y robots.txt
+  # --- API JSON pública: sin clave, sin HTML que parsear, sin robots.txt ---
+  # Verificadas el 2026-11-06: las cuatro responden HTTP 200 sin credenciales.
+  - nombre: Manfred
+    modo: "API JSON pública"
+    dominios: [getmanfred.com, www.getmanfred.com]
+    nota: "Ofertas tech en España con salario. Requiere lang=ES."
+  - nombre: Remotive
+    modo: "API JSON pública"
+    dominios: [remotive.com, www.remotive.com]
+    nota: >-
+      Empleo remoto. Exige atribuir el origen en la web. **Sin adaptador**: su
+      robots.txt, leído el 2026-11-07 con el User-Agent del proyecto, tiene
+      `Disallow: /api/*` en el grupo `User-agent: *`, que incluye justo el
+      endpoint `/api/remote-jobs`. Que la API responda 200 no es permiso. Su
+      aviso legal concede el acceso a la API, así que la decisión de consultarla
+      igualmente es de la persona y no del código: hasta que la tome, la fuente
+      se salta con su motivo.
+  - nombre: RemoteOK
+    modo: "API JSON pública"
+    dominios: [remoteok.com, www.remoteok.com]
+    nota: >-
+      Empleo remoto. Exige atribuir el origen en la web (su aviso legal pide
+      enlace de vuelta con follow y mención de Remote OK como fuente, y avisa de
+      que sin eso suspenden el acceso). robots.txt verificado el 2026-11-07 con
+      el User-Agent del proyecto: el grupo `User-agent: *` lleva `Allow: /` y
+      ningún `Disallow`, así que `/api` se puede consultar; los `Disallow: /`
+      son de rastreadores con nombre propio (AhrefsBot, SemrushBot, GPTBot...) y
+      no nos aplican.
+  - nombre: Arbeitnow
+    modo: "API JSON pública"
+    dominios: [arbeitnow.com, www.arbeitnow.com]
+    nota: >-
+      Ofertas europeas, con etiqueta de patrocinio de visado. robots.txt con
+      `Disallow:` vacío (permite todo), verificado el 2026-11-07. No es un
+      tablón solo de remoto: de las 300 ofertas de su primera página, 17 traían
+      `remote: true` y 283 `remote: false`, y el adaptador lo respeta.
+  - nombre: Himalayas
+    modo: "API JSON pública"
+    dominios: [himalayas.app, www.himalayas.app]
+    nota: >-
+      API JSON gratuita sin clave (`himalayas.app/jobs/api/search`). Permite
+      filtrar por país (`country=Spain`) y seniority (`Entry-level`, `Mid-level`).
+      robots.txt verificado el 2026-11-28: permite `/jobs/api/search`.
+  - nombre: Jobicy
+    modo: "API JSON pública"
+    dominios: [jobicy.com, www.jobicy.com]
+    nota: >-
+      API JSON gratuita sin clave (`jobicy.com/api/v2/remote-jobs`). Permite
+      filtrar por geografía (`geo=spain`, `geo=europe`). robots.txt verificado
+      el 2026-11-28: permite `/api/v2/remote-jobs`.
+  - nombre: Monid
+    modo: "API JSON (opcional, requiere MONID_API_KEY)"
+    dominios: [api.monid.ai]
+    nota: >-
+      Gateway de herramientas para agentes (`api.monid.ai/v1/run`) usado como
+      puente opcional hacia ofertas públicas de LinkedIn (`litescrape
+      /linkedin/jobs`). Es estrictamente opt-in: sin `MONID_API_KEY` en `.env`
+      devuelve lista vacía sin realizar llamadas ni consumir saldo.
+
+  # --- HTML: hay que parsear y respetar robots.txt en cada ejecución ---
+  - nombre: Tecnoempleo
+    modo: "páginas públicas"
+    dominios: [tecnoempleo.com, www.tecnoempleo.com]
+    nota: >-
+      robots.txt permite el listado de ofertas para `*`, pero bloquea por nombre
+      a AnthropicBot, ClaudeBot, GPTBot, anthropic-ai y Claude-Web. Nosotros nos
+      identificamos como OpusAuspex, que no está en esa lista. Decisión del usuario
+      (2026-11-06): se consulta con UA propio, 1 petición por segundo y caché.
+      El código vuelve a leer robots.txt en cada ejecución: si algún día nos
+      bloquean a nosotros, se detiene solo.
+  - nombre: ATS públicos de empresas
+    modo: "páginas públicas / feeds"
+    dominios:
+      - greenhouse.io
+      - boards.greenhouse.io
+      # Host del API del tablón de Greenhouse (S4): es el que consulta el
+      # adaptador `greenhouse`, no el del portal.
+      - boards-api.greenhouse.io
+      - jobs.lever.co
+      # Host del API de publicaciones de Lever (S4):
+      # `api.lever.co/v0/postings/<token>?mode=json`.
+      - api.lever.co
+      - myworkdayjobs.com
+      - workday.com
+      - teamtailor.com
+      - recruitee.com
+    nota: >-
+      Tablones de empleo que la propia empresa publica con un ATS. Hay un
+      adaptador por ATS (`greenhouse` y `lever`, en `opus_auspex.tools.fuentes`) y es
+      de UNA empresa: el token del tablón lo aporta quien llama, porque el
+      registro de fuentes no sabe en qué ATS publica cada empresa. La URL se
+      construye desde ese token y el token se valida antes (letras, dígitos,
+      guion y guion bajo), así que no puede cambiar el host ni la ruta. Son
+      APIs públicas de solo lectura: el adaptador no envía nada y hace una sola
+      petición por tablón. Como las demás fuentes JSON, no se consulta
+      `robots.txt` porque no se descargan páginas: el control es esta allowlist,
+      y `robots_si_falla: denegar` sigue aplicando a cualquier descarga de
+      página. Antes de activar un ATS nuevo, revisar sus términos y su
+      robots.txt, como pide la cabecera de este archivo.
+  - nombre: Glassdoor
+    modo: "comprobación manual puntual; no usar reseñas aisladas como prueba"
+    dominios: [glassdoor.es, www.glassdoor.es]
+    nota: "Solo lectura manual por la persona. El agente no la consulta."
+
+directorios_de_partida:
+  - nombre: spanishtoptechcompanies.com
+    uso: "lista inicial, no fuente de reputación"
+    dominios: [spanishtoptechcompanies.com]
+
+  # --- Parques tecnológicos: listas curadas de empresas con oficina en el
+  # parque. La provincia viene con la fuente, así que el filtro de ámbito
+  # (`desplazamiento.ambito` de config/criterios.yaml) descarta solo lo que está
+  # fuera. Verificados el 2026-11-07 con el User-Agent del proyecto y leyendo su
+  # robots.txt: los tres permiten el listado que se usa.
+  - nombre: Sevilla Tech Park (PCT Cartuja)
+    uso: "lista curada de empresas del parque; provincia declarada: Sevilla"
+    dominios: [sevillatechpark.es, www.sevillatechpark.es]
+    nota: >-
+      robots.txt permite `/empresas/` (bloquea `/empresas-parque/`,
+      `/localizacion-empresa/`, `/sector-ris3/` y `/personal/`, que no se usan).
+      El listado es una tabla con el nombre de la empresa en texto.
+  - nombre: Aerópolis (La Rinconada)
+    uso: "lista curada de empresas del parque; provincia declarada: Sevilla"
+    dominios: [aeropolis.es, www.aeropolis.es]
+    nota: >-
+      robots.txt solo bloquea un JSON de un plugin. El listado son 66 fichas en
+      una página, con el nombre en el título de cada ficha; no pagina.
+  # --- PTA, Parque Tecnológico de Andalucía (Málaga): RETIRADO -------------
+  # Decisión del usuario (2026-11-07): Málaga sale del ámbito geográfico
+  # (`desplazamiento.ambito` de config/criterios.yaml) porque está bastante
+  # lejos. El PTA es un parque de Málaga: TODAS sus empresas están en una
+  # provincia que ya no está en el ámbito, así que mantenerlo solo gasta
+  # peticiones (eran 47 páginas de 12 empresas, 552 empresas) para descartar
+  # después todo lo que encuentra. Su dominio sale de la allowlist y el parque
+  # se salta solo, con su motivo, sin tocar código. El parser y el listado
+  # paginado siguen en `opus_auspex.empresas.descubrir`: es el único listado
+  # paginado real del proyecto y lo siguen midiendo las pruebas.
+  # Si Málaga vuelve al ámbito, se recupera esta entrada tal cual estaba:
+  #   - nombre: PTA, Parque Tecnológico de Andalucía (Málaga)
+  #     uso: "lista curada de empresas del parque; provincia declarada: Málaga"
+  #     dominios: [pta.es, www.pta.es]
+  #     nota: >-
+  #       robots.txt tiene `Disallow:` vacío: permite todo. La página `/empresas/`
+  #       no trae el listado (lo pinta con JavaScript); las empresas las sirve
+  #       `/wp-admin/admin-ajax.php?action=get_products&pg=N`, 12 por página, que
+  #       es la única vía con nombres de verdad (el PDF no se puede leer y el
+  #       sitemap solo da slugs).
+
+prohibidas:
+  - nombre: InfoJobs
+    dominios: [infojobs.net, www.infojobs.net]
+    motivo: >-
+      robots.txt prohíbe para `*` justo las páginas que necesitaríamos:
+      `/ofertas_lista.cfm` y `/ver-oferta.xhtml`. Sin ellas no hay fuente, así
+      que sale de `plataformas_permitidas` (verificado el 2026-11-06).
+  - nombre: LinkedIn
+    dominios: [linkedin.com, www.linkedin.com, es.linkedin.com]
+    motivo: >-
+      Términos de uso y riesgo para la cuenta personal. Solo comprobación manual
+      por la persona (muestra de 5-10 perfiles, anotar el agregado). El agente
+      NUNCA la consulta ni la cita como evidencia. Una oferta concreta de
+      LinkedIn sí se puede procesar si la persona pega su URL en
+      `data/entrada_urls.txt`: eso es entrada manual, no scraping.
+  - nombre: Indeed
+    dominios: [indeed.com, es.indeed.com, www.indeed.com]
+    motivo: "Términos de uso"
+  - nombre: Buscadores con robots.txt restrictivo
+    dominios: [bing.com, www.bing.com, news.google.com]
+    motivo: >-
+      Bing prohíbe `/search` para `*` y Google News prohíbe `/`. No se usan para
+      descubrir la web de una empresa. La alternativa libre es el endpoint HTML
+      de DuckDuckGo (html.duckduckgo.com), cuyo robots.txt sí lo permite.
+  - nombre: Correo personal
+    dominios: []
+    motivo: >-
+      Privacidad. Las URLs entran por la bandeja manual. El buzón dedicado del
+      bloque `correo` no es el correo personal: es una cuenta aparte que solo
+      recibe alertas de empleo y se lee en solo lectura (S5).
+
+agencias:              # agencias y consultoras que contratan para terceros
+  # NO es una sección de fuentes: una agencia no se descarga, se reconoce. Sus
+  # dominios están aquí como información y NO entran en la allowlist de
+  # `leer_url` (ver `opus_auspex.config.cargar_agencias`).
+  #
+  # Por qué existe esta lista: en una oferta publicada por una agencia, la
+  # empresa de `ofertas.empresa_id` es quien **publica**, no quien **contrata**,
+  # y el empleador real no está en los datos porque la agencia lo oculta por
+  # diseño («Contratación directamente en cliente final»). Marcarlas evita
+  # gastar la extracción del empleador en un nombre que no existe.
+  #
+  # Solo agencias y consultoras que contratan **para terceros**. Una empresa
+  # final no entra aunque su nombre suene a consultora: marcarla de más haría
+  # perder la extracción del empleador en ofertas donde sí está.
+  #
+  # La detección casa el nombre por palabras completas, así que «Michael Page
+  # España» se reconoce como Michael Page. `dominios: []` quiere decir que el
+  # dominio no está confirmado; no hace falta para detectar.
+  - {nombre: Michael Page, dominios: [michaelpage.es, michaelpage.com]}
+  - {nombre: Page Personnel, dominios: [pagepersonnel.es, pagepersonnel.com]}
+  - {nombre: Hays, dominios: [hays.es, hays.com]}
+  - {nombre: Randstad, dominios: [randstad.es, randstad.com]}
+  - {nombre: Adecco, dominios: [adecco.es, adecco.com]}
+  - {nombre: Manpower, dominios: [manpower.es, manpower.com]}
+  - {nombre: ManpowerGroup, dominios: [manpowergroup.es, manpowergroup.com]}
+  - {nombre: Experis, dominios: [experis.es, experis.com]}
+  - {nombre: Spring Professional, dominios: [springprofessional.com]}
+  - {nombre: Robert Walters, dominios: [robertwalters.es, robertwalters.com]}
+  - {nombre: Robert Half, dominios: [roberthalf.es, roberthalf.com]}
+  - {nombre: EY Recruiting, dominios: [ey.com]}
+  - {nombre: KPMG, dominios: [kpmg.es]}
+  - {nombre: Deloitte, dominios: [deloitte.es]}
+  - {nombre: PwC, dominios: [pwc.es]}
+  - {nombre: Talan, dominios: []}            # dominio sin confirmar
+  - {nombre: Digital Talent Agency, dominios: []}   # dominio sin confirmar
+  - {nombre: Baoss, dominios: []}            # dominio sin confirmar
+  - {nombre: PANEL Sistemas, dominios: []}   # consultora de servicios IT
+
+entrada_manual:
+  archivo: data/entrada_urls.txt     # una URL por línea; la persona pega aquí lo que encuentra
+
+# Buzón dedicado de alertas de empleo (S5 de odd/tasks/usarlo-a-diario.md).
+#
+# Es la única vía legítima que queda para LinkedIn: LinkedIn manda las alertas
+# por correo, así que no hay scraping ni robots.txt de por medio. El agente lee
+# este buzón por IMAP, en SOLO LECTURA, y no tiene ninguna ruta de envío.
+#
+# `buzon` es la dirección declarada y también el interruptor: vacío quiere decir
+# que la función está apagada (`opus-auspex correo` lo dice y sale sin conectar).
+# Solo se procesan los correos cuyo destinatario es exactamente esta dirección.
+#
+# `remitentes` son DOMINIOS, no direcciones: se acepta cualquier remitente de
+# esos dominios o de sus subdominios, porque las alertas salen de direcciones
+# que cambian (`jobalerts-noreply@`, `messages-noreply@`...). Un correo de
+# cualquier otro dominio se ignora.
+#
+# `reenviadores` son DIRECCIONES EXACTAS (S6), no dominios: sirven para reenviar
+# a este buzón una alerta que llegó a la cuenta personal. Reenviar cambia el
+# remitente, así que sin esta lista el reenvío se rechazaría. Sigue siendo lista
+# blanca: la dirección que no está aquí no se lee, y el dominio de un reenviador
+# no se acepta por sí solo (`alguien@gmail.com` no abre `gmail.com`). Tampoco
+# entra en la allowlist de descarga: autorizar un reenvío no autoriza descargar
+# ese dominio. Vacío quiere decir «no se acepta ningún reenvío».
+#
+# Un correo puede traer VARIAS ofertas (S7): se extraen por sus enlaces de ficha
+# (`linkedin.com/jobs/view/<id>` y las rutas equivalentes de los portales de
+# arriba), cada uno con el texto del ancla como título. Si no hay enlaces se
+# prueba el bloque «título / empresa · ubicación». Si aun así no sale ninguna
+# oferta, se devuelven los nombres de empresa reconocidos para darlos de alta
+# para prospección, sin inventar una oferta.
+#
+# La contraseña NO va aquí: vive en `.env` como `CORREO_CLAVE`, que está en
+# .gitignore. Mailo autentica con la contraseña normal de la cuenta («Mot de
+# passe normal» en su FAQ de clientes); otros proveedores piden una contraseña
+# de aplicación y también cabe ahí.
+#
+# Cada correo se procesa una vez: su `Message-ID` se guarda en `cache_paginas`
+# con una clave `imap://`, y el que ya está no se vuelve a mirar.
+correo:
+  servidor: mail.mailo.com
+  puerto: 993
+  carpeta: INBOX
+  buzon: ""     # vacío = función apagada; añade tu buzón dedicado de alertas
+  remitentes: [linkedin.com, glassdoor.com, glassdoor.es, indeed.com, indeed.es, jobteaser.com]
+  reenviadores: []
+  destinatarios_aceptados: []

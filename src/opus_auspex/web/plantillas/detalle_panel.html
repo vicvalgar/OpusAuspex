@@ -1,0 +1,47 @@
+{# Fragmento de la ficha para el panel lateral deslizable (`GET /empresa/{id}/panel`).
+   Comparte `_detalle_cuerpo.html` con `detalle.html` para garantizar la misma
+   regla de evidencia y citas literales. #}
+<div class="detalle-cabecera">
+  <div>
+    <h2 id="detalle-titulo" tabindex="-1">{{ detalle.empresa }}</h2>
+    <p class="meta">
+      <span>{{ detalle.sector_texto }}</span>
+      <span>{{ detalle.track_texto }}</span>
+      {% if detalle.favorita %}<span class="etiqueta">Favorita</span>{% endif %}
+      {% if detalle.descartada %}<span class="etiqueta">Descartada</span>{% endif %}
+    </p>
+    {% if detalle.evaluada %}
+    <p class="cifras">
+      <span class="nota-grande">{{ detalle.nota_texto }}</span>
+      <span class="cobertura">cobertura {{ detalle.cobertura_texto }}</span>
+      <span class="banda {{ detalle.banda_clase }}">{{ detalle.banda }}</span>
+      <span class="confianza">confianza {{ detalle.confianza_global }}</span>
+    </p>
+    <p class="frase">{{ detalle.resumen_datos }}</p>
+    {% if aviso_cobertura %}
+    <p class="aviso">{{ aviso_cobertura }}</p>
+    {% endif %}
+    {% if detalle.excluida %}
+    <p class="aviso aviso-excluida">
+      Excluida: {{ detalle.motivo_exclusion or "cumple un filtro excluyente" }}. La nota no se calcula.
+    </p>
+    {% endif %}
+    {% if detalle.descartada %}
+    <p class="aviso">
+      Descartada{% if detalle.motivo_descarte %}: {{ detalle.motivo_descarte }}{% endif %}.
+    </p>
+    {% endif %}
+    {% endif %}
+  </div>
+  <button class="boton boton-secundario boton-pequeno" type="button" data-cerrar-panel>
+    Cerrar
+  </button>
+</div>
+
+<div class="detalle-cuerpo">
+  {% include "_detalle_cuerpo.html" %}
+</div>
+
+<p class="acciones-panel">
+  <a class="enlace" href="/empresa/{{ detalle.empresa_id }}">Ver la ficha completa</a>
+</p>
