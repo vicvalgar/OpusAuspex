@@ -4,7 +4,7 @@
 
 🇬🇧 [Read in English](README.md) · 🇪🇸 **Español**
 
-[![CI](https://github.com/Grimaldus-7/OpusAuspex/actions/workflows/ci.yml/badge.svg)](https://github.com/Grimaldus-7/OpusAuspex/actions/workflows/ci.yml)
+[![CI](https://github.com/vicvalgar/OpusAuspex/actions/workflows/ci.yml/badge.svg)](https://github.com/vicvalgar/OpusAuspex/actions/workflows/ci.yml)
 ![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-Jinja2%20%2B%20CSS-009688?logo=fastapi&logoColor=white)
 ![SQLite](https://img.shields.io/badge/SQLite-v__resumen-003B57?logo=sqlite&logoColor=white)
@@ -58,7 +58,7 @@ OpusAuspex puede usarse tanto con su **propio bucle investigador** como **operad
 
 - **Mapa compacto para LLMs**: [`llms.txt`](llms.txt) resume comandos CLI, tablas SQLite/`v_resumen`, rutas web e invariantes.
 - **Guía de integración**: [`docs/07_CONEXION_AGENTES.md`](docs/07_CONEXION_AGENTES.md) ([English](docs/07_AGENT_INTEGRATION.md)) explica:
-  1. Cómo apuntar `.env` a Mistral, cualquier endpoint OpenAI-compatible o un servidor local (**Ollama** / **llama-server**) y verificarlo con `python -m opus_auspex doctor`.
+  1. Cómo apuntar `.env` a cualquier API OpenAI-compatible (cloud o servidor local como **Ollama**, **LM Studio** o **llama-server**, sin clave obligatoria en `localhost`/`127.0.0.1`) y verificarlo con `python -m opus_auspex doctor`.
   2. Cómo operar OpusAuspex desde un agente externo por CLI (`ofertas`, `limpiar`, `tanda`, `evaluar --sin-guardar`, `keywords`, `informe`) y consultar `v_resumen` en solo lectura.
   3. Reglas de seguridad no negociables: allowlist de dominios, `robots.txt` *fail-closed*, citas literales verificables y cero envíos automáticos.
 
@@ -68,18 +68,17 @@ OpusAuspex puede usarse tanto con su **propio bucle investigador** como **operad
 
 | Decisión | Compromiso (*Trade-off*) | Qué he aprendido |
 | :--- | :--- | :--- |
-| **Intérprete RFC 9309 propio para `robots.txt` en lugar de `urllib.robotparser` (`tools/robots.py`)** | Más código que mantener y bloqueo *fail-closed* si no se puede leer `robots.txt` | Al explorar los `robots.txt` reales de los portales comprobé que la librería estándar se quedaba corta: **InfoJobs** prohíbe las páginas de listado y oferta; **Remotive** responde HTTP 200 en `/api/remote-jobs` pero su `robots.txt` declara `Disallow: /api/*` (comodín que `urllib.robotparser` no aplicaba); y **Tecnoempleo** permite `*` pero bloquea por nombre a varios bots de IA. Aprendí que un `200 OK` no equivale a permiso y construí un parser RFC 9309 con comodines `*`, `$`, desempate por regla más larga y caché de 24 h |
-| **Cita literal obligatoria (10–400 chars) + filtro soft-404 (`verificador.py`, `leer_url.py`, `confirmador.md`)** | Descarta datos reales si el modelo parafrasea en vez de copiar literalmente, bajando la cobertura hasta reevaluar | En pruebas reales, `databay.com` respondió **HTTP 200** con `"404: This page could not be found"` y el modelo lo citó como fuente; además las SPAs devolvían menos de 2.000 caracteres útiles. Comprobar solo el código HTTP da falsa confianza: verificar la cita normalizada contra el texto descargado y confirmar la identidad del dominio por contenido evita alucinaciones |
-| **Puntuación renormalizada + cobertura visible frente a neutro de `5` (`puntuacion.py`)** | Obliga a leer dos cifras (`nota` + `cobertura %`) y fuerza a `Reserva` por debajo del 40 % | Poner un `5` neutro a los criterios sin verificar premiaba la opacidad frente a empresas con datos flojos pero reales. Renormalizar solo sobre criterios verificados y publicar siempre la `cobertura` hace visible qué parte de la nota tiene respaldo |
-| **Detectar agencias de selección en código (`ofertas/agencia.py`)** | El cliente final queda oculto en ofertas de agencia en lugar de reintentar con el LLM | Al ejecutar la extracción de empleador con modelo sobre 20 ofertas reales de agencia dio **0/20**: la agencia oculta el cliente por diseño. Marcar `publicada_por_agencia` en código ahorra llamadas al modelo y muestra un aviso claro en vez de parecer un fallo |
 | **Archivado cada 14 días + detección de puesto ocupado (`ofertas/limpieza.py`, `agente/reverificacion.py`)** | Las ofertas antiguas salen del triaje/ranking activo salvo que tengan candidatura abierta o fecha límite futura | Sin caducidad se acumulaban más de **2.000** ofertas marcadas como `"Activa"` cuando solo ~5 % tenían menos de dos semanas, y enlaces con HTTP 200 mostraban *"este puesto ya está ocupado"*. Combinar archivado a 14 días por `fecha_publicacion`/`visto_primera_vez`, marcadores de vacante cerrada, contador `≤14d` y botón **Ya cerrada** mantiene la cola limpia |
+| **Puntuación renormalizada + cobertura visible frente a neutro de `5` (`puntuacion.py`)** | Obliga a leer dos cifras (`nota` + `cobertura %`) y fuerza a `Reserva` por debajo del 40 % | Poner un `5` neutro a los criterios sin verificar premiaba la opacidad frente a empresas con datos flojos pero reales. Renormalizar solo sobre criterios verificados y publicar siempre la `cobertura` hace visible qué parte de la nota tiene respaldo |
+| **Cita literal obligatoria (10–400 chars) + filtro soft-404 (`verificador.py`, `leer_url.py`, `confirmador.md`)** | Descarta datos reales si el modelo parafrasea en vez de copiar literalmente, bajando la cobertura hasta reevaluar | En pruebas reales, `databay.com` respondió **HTTP 200** con `"404: This page could not be found"` y el modelo lo citó como fuente; además las SPAs devolvían menos de 2.000 caracteres útiles. Comprobar solo el código HTTP da falsa confianza: verificar la cita normalizada contra el texto descargado y confirmar la identidad del dominio por contenido evita alucinaciones |
+| **Intérprete RFC 9309 propio para `robots.txt` en lugar de `urllib.robotparser` (`tools/robots.py`)** | Más código que mantener y bloqueo *fail-closed* si no se puede leer `robots.txt` | Al explorar los `robots.txt` reales de los portales comprobé que la librería estándar se quedaba corta: **InfoJobs** prohíbe las páginas de listado y oferta; **Remotive** responde HTTP 200 en `/api/remote-jobs` pero su `robots.txt` declara `Disallow: /api/*` (comodín que `urllib.robotparser` no aplicaba); y **Tecnoempleo** permite `*` pero bloquea por nombre a varios bots de IA. Aprendí que un `200 OK` no equivale a permiso y construí un parser RFC 9309 con comodines `*`, `$`, desempate por regla más larga y caché de 24 h |
 
 ---
 
 ## Arranque rápido
 
 ```bash
-git clone https://github.com/Grimaldus-7/OpusAuspex.git
+git clone https://github.com/vicvalgar/OpusAuspex.git
 cd OpusAuspex
 
 python -m venv .venv
