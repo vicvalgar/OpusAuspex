@@ -172,6 +172,10 @@ plataformas_permitidas:   # solo páginas públicas, con rate limit y robots.txt
       - workday.com
       - teamtailor.com
       - recruitee.com
+      - jobs.ashbyhq.com
+      - api.ashbyhq.com
+      - jobs.smartrecruiters.com
+      - api.smartrecruiters.com
     nota: >-
       Tablones de empleo que la propia empresa publica con un ATS. Hay un
       adaptador por ATS (`greenhouse` y `lever`, en `opus_auspex.tools.fuentes`) y es

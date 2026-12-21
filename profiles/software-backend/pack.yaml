@@ -1,0 +1,38 @@
+id: software-backend
+nombre: "Software Backend Engineer"
+descripcion: "Puestos backend (Python, Go, Java, Node.js, APIs, bases de datos y cloud)."
+puesto:
+  validos:
+    - "Backend Developer"
+    - "Desarrollador Backend"
+    - "Backend Engineer"
+    - "Python Developer"
+    - "Java Developer"
+    - "Go Developer"
+    - "Node.js Developer"
+    - "API Engineer"
+  relacionados_menos_peso:
+    - "Fullstack Developer"
+    - "Software Engineer"
+    - "Platform Engineer"
+    - "Data Engineer"
+  descartar: ["comercial", "soporte nivel 1", "helpdesk", "wordpress"]
+  senales_datos: [backend, api, python, java, golang, nodejs, sql, postgres, docker, kubernetes, microservices]
+  marcadores_practicas: [practicas, becario, junior, intern, internship, trainee, graduate, "entry level"]
+  seniority_no_junior: [staff, principal, "head of", director, vp]
+keywords:
+  - id: lenguajes
+    nombre: "Lenguajes"
+    items:
+      - {nombre: Python, alias: [Python, FastAPI, Django]}
+      - {nombre: Go, alias: [Golang]}
+      - {nombre: Java, alias: [Java, Spring]}
+      - {nombre: TypeScript, alias: [TypeScript, "Node.js"]}
+  - id: infra
+    nombre: "Datos e infraestructura"
+    items:
+      - {nombre: PostgreSQL, alias: [PostgreSQL, Postgres]}
+      - {nombre: Redis, alias: [Redis]}
+      - {nombre: Docker, alias: [Docker]}
+      - {nombre: Kubernetes, alias: [Kubernetes, K8s]}
+      - {nombre: CI/CD, alias: ["CI/CD", "GitHub Actions"]}

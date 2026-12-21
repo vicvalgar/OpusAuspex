@@ -1,0 +1,30 @@
+id: product-business
+nombre: "Product & Business Analysis"
+descripcion: "Roles de Product Management, Business Analysis y estrategia de producto."
+puesto:
+  validos:
+    - "Product Manager"
+    - "Associate Product Manager"
+    - "Product Analyst"
+    - "Business Analyst"
+    - "Analista de Negocio"
+    - "Product Owner"
+  relacionados_menos_peso:
+    - "Data Analyst"
+    - "Project Manager"
+    - "Strategy Analyst"
+    - "Growth Analyst"
+  descartar: ["comercial", "telemarketing", "atencion al cliente"]
+  senales_datos: [product, producto, business, negocio, agile, scrum, roadmap, kpi, analytics, sql, ux]
+  marcadores_practicas: [practicas, becario, junior, intern, internship, trainee, associate, graduate]
+  seniority_no_junior: [vp, "head of", director, cpo]
+keywords:
+  - id: producto
+    nombre: "Producto y analítica"
+    items:
+      - {nombre: SQL, alias: [SQL]}
+      - {nombre: KPIs, alias: [KPI, KPIs, OKR, OKRs]}
+      - {nombre: A/B Testing, alias: ["A/B testing", experimentacion]}
+      - {nombre: Jira, alias: [Jira, Linear]}
+      - {nombre: Figma, alias: [Figma]}
+      - {nombre: Agile, alias: [Agile, Scrum]}

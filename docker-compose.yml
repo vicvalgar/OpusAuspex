@@ -1,0 +1,12 @@
+services:
+  workia:
+    build: .
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - ./data:/app/data
+      - ./config:/app/config
+    env_file:
+      - path: .env
+        required: false
+    command: ["python", "-m", "workia", "web", "--puerto", "8000"]

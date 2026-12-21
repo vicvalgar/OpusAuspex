@@ -144,6 +144,7 @@ from .ofertas import correo as correo_ofertas
 from .ofertas import empleador as empleador_ofertas
 from .ofertas import ingesta as ingesta_ofertas
 from .ofertas import keywords as keywords_ofertas
+from .ofertas import limpieza as limpieza_ofertas
 from .ofertas.agencia import detectar_agencia
 from .ofertas.filtro import (
     ETIQUETAS_REGLA,
@@ -246,6 +247,10 @@ Comandos:
                      [--tipo utiles|valido|relacionado|todas] [--nivel VALOR]
                      [--categoria ID] [--estado tengo|falta]
                      [--top N]
+  limpiar       Archiva ofertas caducadas o con más de N días (por defecto 14,
+                config/criterios.yaml) y candidaturas cerradas antiguas.
+                Uso: opus-auspex limpiar [--dias N] [--candidaturas-dias N]
+                     [--comprobar-urls] [--sin-guardar]
   --help        Muestra esta ayuda.
 
 Opciones de doctor:
@@ -2618,12 +2623,26 @@ def tanda(opciones: list[str]) -> int:
     válidos. Una empresa con el modelo caído no impide evaluar las demás.
     """
     sin_guardar = False
+    concurrencia = 1
 
     resto = list(opciones)
     while resto:
         opcion = resto.pop(0)
         if opcion == "--sin-guardar":
             sin_guardar = True
+        elif opcion == "--concurrencia":
+            if not resto:
+                print("Falta el número de hilos para --concurrencia.", file=sys.stderr)
+                return 2
+            raw_c = resto.pop(0)
+            try:
+                concurrencia = int(raw_c)
+            except ValueError:
+                print(f"Valor inválido para --concurrencia: {raw_c!r}", file=sys.stderr)
+                return 2
+            if concurrencia < 1:
+                print("--concurrencia debe ser al menos 1.", file=sys.stderr)
+                return 2
         elif opcion.startswith("-"):
             print(f"Opción desconocida en tanda: {opcion}", file=sys.stderr)
             print(AYUDA, file=sys.stderr)
@@ -2716,33 +2735,79 @@ def tanda(opciones: list[str]) -> int:
         if not cola.hay_trabajo:
             print("No hay ninguna empresa sin nota: no se evalúa nada.")
 
-        for posicion, nombre in enumerate(cola.empresas, start=1):
-            print(f"[{posicion}/{len(cola.empresas)}] {nombre}...")
-            try:
-                resultados.append(
-                    _evaluar_en_lote(
-                        nombre,
-                        conexion=conexion,
+        if concurrencia == 1:
+            for posicion, nombre in enumerate(cola.empresas, start=1):
+                print(f"[{posicion}/{len(cola.empresas)}] {nombre}...")
+                try:
+                    resultados.append(
+                        _evaluar_en_lote(
+                            nombre,
+                            conexion=conexion,
+                            politica=politica,
+                            criterios=criterios,
+                            precios=precios,
+                            sin_guardar=sin_guardar,
+                            fecha=fecha,
+                        )
+                    )
+                except (
+                    ErrorModelo,
+                    config.ErrorConfiguracion,
+                    FichaRechazada,
+                    ValueError,
+                    sqlite3.Error,
+                ) as exc:
+                    print(f"  falló: {exc}", file=sys.stderr)
+                    resultados.append(
+                        ResultadoLote(
+                            empresa=nombre, resultado=RESULTADO_FALLO, detalle=str(exc)
+                        )
+                    )
+        else:
+            import threading
+            from concurrent.futures import ThreadPoolExecutor, as_completed
+
+            lock_salida = threading.Lock()
+            total_tanda = len(cola.empresas)
+
+            def _trabajar(pos: int, emp: str) -> ResultadoLote:
+                con_hilo = abrir_base()
+                try:
+                    return _evaluar_en_lote(
+                        emp,
+                        conexion=con_hilo,
                         politica=politica,
                         criterios=criterios,
                         precios=precios,
                         sin_guardar=sin_guardar,
                         fecha=fecha,
                     )
-                )
-            except (
-                ErrorModelo,
-                config.ErrorConfiguracion,
-                FichaRechazada,
-                ValueError,
-                sqlite3.Error,
-            ) as exc:
-                print(f"  falló: {exc}", file=sys.stderr)
-                resultados.append(
-                    ResultadoLote(
-                        empresa=nombre, resultado=RESULTADO_FALLO, detalle=str(exc)
+                except (
+                    ErrorModelo,
+                    config.ErrorConfiguracion,
+                    FichaRechazada,
+                    ValueError,
+                    sqlite3.Error,
+                ) as exc:
+                    with lock_salida:
+                        print(f"[{pos}/{total_tanda}] {emp}: falló ({exc})", file=sys.stderr)
+                    return ResultadoLote(
+                        empresa=emp, resultado=RESULTADO_FALLO, detalle=str(exc)
                     )
-                )
+                finally:
+                    con_hilo.close()
+
+            with ThreadPoolExecutor(max_workers=concurrencia) as pool:
+                futuros = {
+                    pool.submit(_trabajar, pos, emp): (pos, emp)
+                    for pos, emp in enumerate(cola.empresas, start=1)
+                }
+                for futuro in as_completed(futuros):
+                    pos, emp = futuros[futuro]
+                    res_emp = futuro.result()
+                    with lock_salida:
+                        print(f"[{pos}/{total_tanda}] {emp} -> {res_emp.resultado}")
+                    resultados.append(res_emp)
 
         if resultados:
             _imprimir_tabla_lote(resultados)
@@ -3783,6 +3848,214 @@ def keywords(opciones: list[str]) -> int:
     return 0
 
 
+def limpiar(opciones: list[str]) -> int:
+    """Comando `limpiar`: archiva ofertas y candidaturas antiguas (sin modelo)."""
+    dias_ofertas: int | None = None
+    dias_candidaturas: int | None = None
+    comprobar_urls = False
+    sin_guardar = False
+
+    resto = list(opciones)
+    while resto:
+        opcion = resto.pop(0)
+        if opcion == "--sin-guardar":
+            sin_guardar = True
+        elif opcion == "--comprobar-urls":
+            comprobar_urls = True
+        elif opcion == "--dias":
+            if not resto:
+                print("Falta el número de días después de --dias", file=sys.stderr)
+                return 2
+            try:
+                dias_ofertas = int(resto.pop(0))
+            except ValueError:
+                print("El valor de --dias debe ser un entero positivo.", file=sys.stderr)
+                return 2
+            if dias_ofertas < 1:
+                print("El valor de --dias debe ser al menos 1.", file=sys.stderr)
+                return 2
+        elif opcion == "--candidaturas-dias":
+            if not resto:
+                print(
+                    "Falta el número de días después de --candidaturas-dias",
+                    file=sys.stderr,
+                )
+                return 2
+            try:
+                dias_candidaturas = int(resto.pop(0))
+            except ValueError:
+                print(
+                    "El valor de --candidaturas-dias debe ser un entero positivo.",
+                    file=sys.stderr,
+                )
+                return 2
+            if dias_candidaturas < 1:
+                print("El valor de --candidaturas-dias debe ser al menos 1.", file=sys.stderr)
+                return 2
+        elif opcion.startswith("-"):
+            print(f"Opción desconocida en limpiar: {opcion}", file=sys.stderr)
+            print(AYUDA, file=sys.stderr)
+            return 2
+        else:
+            print(f"Sobra un argumento en limpiar: {opcion}", file=sys.stderr)
+            print(AYUDA, file=sys.stderr)
+            return 2
+
+    try:
+        verificacion = config.cargar_verificacion()
+        politica = config.cargar_fuentes() if comprobar_urls else None
+    except config.ErrorConfiguracion as exc:
+        print(f"No se puede limpiar: {exc}", file=sys.stderr)
+        return 1
+
+    dias_of = dias_ofertas if dias_ofertas is not None else verificacion.archivar_ofertas_dias
+    dias_cand = (
+        dias_candidaturas
+        if dias_candidaturas is not None
+        else verificacion.archivar_candidaturas_dias
+    )
+
+    conexion = abrir_base()
+    try:
+        if comprobar_urls and politica is not None:
+            print(f"Comprobando URLs activas recientes (<= {dias_of} días)...")
+            vida = reverificacion_mod.comprobar_vida_ofertas(
+                conexion,
+                politica=politica,
+                escribir=not sin_guardar,
+                incluir_activas_recientes=True,
+                dias_recientes=dias_of,
+            )
+            _imprimir_vida(vida)
+            print()
+
+        informe = limpieza_ofertas.archivar_ofertas_antiguas(
+            conexion,
+            dias_ofertas=dias_of,
+            dias_candidaturas=dias_cand,
+            escribir=not sin_guardar,
+        )
+    finally:
+        conexion.close()
+
+    print(
+        f"Limpieza de ofertas (> {informe.dias_ofertas} días) y "
+        f"candidaturas cerradas (> {informe.dias_candidaturas} días):"
+    )
+    print(f"  Ofertas activas antes: {informe.ofertas_activas_antes}")
+    print(f"  Ofertas recientes (<= {informe.dias_ofertas} días): {informe.ofertas_recientes}")
+    print(f"  Archivadas por caducadas: {informe.ofertas_archivadas_caducadas}")
+    print(f"  Archivadas por antigüedad (> {informe.dias_ofertas} días): {informe.ofertas_archivadas_antiguas}")
+    print(f"  Candidaturas archivadas: {informe.candidaturas_archivadas}")
+    print(f"  Ofertas activas visibles después: {informe.ofertas_activas_despues}")
+    if sin_guardar:
+        print("No se guardó nada (--sin-guardar).")
+    return 0
+
+
+def demo(opciones: list[str]) -> int:
+    """Crea una base sintética (`data/demo.sqlite`) y abre la web local sin API key."""
+    from .demo import RUTA_DEMO_POR_DEFECTO, crear_base_demo
+    from .web import app as web_app
+
+    solo_crear = "--solo-crear" in opciones
+    puerto = web_app.PUERTO_POR_DEFECTO
+    ruta_demo: Path = RUTA_DEMO_POR_DEFECTO
+    i = 0
+    while i < len(opciones):
+        arg = opciones[i]
+        if arg == "--puerto" and i + 1 < len(opciones):
+            puerto = int(opciones[i + 1])
+            i += 2
+            continue
+        if arg == "--ruta" and i + 1 < len(opciones):
+            ruta_demo = Path(opciones[i + 1])
+            i += 2
+            continue
+        i += 1
+
+    creada = crear_base_demo(ruta_demo)
+    print(f"Base demo creada en {creada} (datos ficticios marcados como Demo).")
+    if solo_crear:
+        return 0
+    web_app.servir(creada, puerto=puerto)
+    return 0
+
+
+def init(opciones: list[str]) -> int:
+    """Asistente inicial para adaptar OpusAuspex a un Role Pack de `profiles/`."""
+    from .init_wizard import ejecutar_init
+    from .profiles import listar_packs
+
+    if "--listar" in opciones:
+        for pack in listar_packs():
+            print(f"- {pack.id}: {pack.nombre} — {pack.descripcion}")
+        return 0
+
+    pack_id: str | None = None
+    origen: str | None = None
+    pais: str | None = None
+    nivel: str | None = None
+    skills: list[str] | None = None
+    dir_cfg: Path | None = None
+    i = 0
+    while i < len(opciones):
+        arg = opciones[i]
+        if arg == "--pack" and i + 1 < len(opciones):
+            pack_id = opciones[i + 1]
+            i += 2
+            continue
+        if arg == "--origen" and i + 1 < len(opciones):
+            origen = opciones[i + 1]
+            i += 2
+            continue
+        if arg == "--pais" and i + 1 < len(opciones):
+            pais = opciones[i + 1]
+            i += 2
+            continue
+        if arg == "--nivel" and i + 1 < len(opciones):
+            nivel = opciones[i + 1]
+            i += 2
+            continue
+        if arg == "--skills" and i + 1 < len(opciones):
+            skills = [s.strip() for s in opciones[i + 1].split(",") if s.strip()]
+            i += 2
+            continue
+        if arg == "--dir-config" and i + 1 < len(opciones):
+            dir_cfg = Path(opciones[i + 1])
+            i += 2
+            continue
+        i += 1
+
+    interactivo = pack_id is None and sys.stdin.isatty()
+    elegido, ruta_crit, ruta_kw = ejecutar_init(
+        pack_id=pack_id,
+        origen=origen,
+        pais=pais,
+        nivel=nivel,
+        skills_cv=skills,
+        dir_config=dir_cfg,
+        interactivo=interactivo,
+    )
+    print(f"Pack aplicado: {elegido}")
+    print(f"  Criterios: {ruta_crit}")
+    print(f"  Keywords:  {ruta_kw}")
+    return 0
+
+
+def mcp(opciones: list[str]) -> int:
+    """Inicia el servidor MCP local de solo lectura sobre stdio."""
+    from .mcp_server import servir_stdio
+
+    ruta_db: Path | None = None
+    if "--db" in opciones:
+        idx = opciones.index("--db")
+        if idx + 1 < len(opciones):
+            ruta_db = Path(opciones[idx + 1])
+    servir_stdio(ruta_db=ruta_db)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     """Despacha el comando pedido y devuelve el código de salida."""
     _preparar_salida()
@@ -3821,6 +4094,14 @@ def main(argv: list[str] | None = None) -> int:
         return reverificar(opciones)
     if comando == "keywords":
         return keywords(opciones)
+    if comando == "limpiar":
+        return limpiar(opciones)
+    if comando == "demo":
+        return demo(opciones)
+    if comando == "init":
+        return init(opciones)
+    if comando == "mcp":
+        return mcp(opciones)
 
     print(f"Comando desconocido: {comando}", file=sys.stderr)
     print(AYUDA, file=sys.stderr)

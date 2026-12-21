@@ -1,11 +1,15 @@
-"""Cliente del modelo: Mistral por HTTP, compatible con OpenAI (S4).
+"""Cliente genérico compatible con OpenAI Chat Completions (cloud o local).
 
-Una sola llamada hace tres cosas: arma los mensajes, pide el `/chat/completions`
-y valida la respuesta. Si el JSON no parsea o no valida, hay **un solo** reintento
-de reparación con los errores como mensaje adicional. Si el segundo también
-falla, se lanza `RespuestaInvalida` con la respuesta cruda dentro, para que el
-llamante la guarde en `interacciones_modelo` y marque `resultado = "error"`. No
-hay bucle de reintentos: un JSON roto no se arregla insistiendo.
+Funciona con cualquier proveedor que exponga `/chat/completions`: endpoints
+cloud (OpenAI, Gemini, OpenRouter, DeepSeek, Groq, etc.) y servidores locales
+(Ollama, LM Studio, `llama-server`, vLLM). Para URLs locales (`localhost`,
+`127.0.0.1`, `::1`), `LLM_API_KEY` es opcional y `Authorization` solo se envía
+si hay clave.
+
+Si el JSON no parsea o no valida, hay **un solo** reintento de reparación con
+los errores como mensaje adicional. Si el segundo también falla, se lanza
+`RespuestaInvalida` con la respuesta cruda dentro, para registrarla en
+`interacciones_modelo` y marcar `resultado = "error"`.
 
 El esquema **no se inyecta por defecto** (`inyectar_esquema=False`). El prompt
 (`prompts/investigador.md`) ya trae el esqueleto exacto de la ficha, que es lo
@@ -31,10 +35,12 @@ una sola vez.
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
+import time
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 
@@ -67,6 +73,14 @@ TROZO_CUERPO = 300
 
 #: Tope de espera de una llamada al modelo, en segundos.
 TIMEOUT_SEG = 120.0
+
+#: Estados HTTP transitorios que se reintentan con backoff exponencial.
+ESTADOS_REINTENTABLES = frozenset({429, 502, 503, 504})
+
+#: Valores por defecto del backoff ante errores transitorios del proveedor.
+MAX_REINTENTOS_HTTP = 2
+BACKOFF_BASE_SEG = 2.0
+MAX_ESPERA_RETRY_AFTER_SEG = 30.0
 
 
 class ErrorModelo(Exception):
@@ -204,13 +218,19 @@ def _esquema_en_prompt(prompt: str, esquema: Mapping[str, Any]) -> bool:
     return isinstance(identificador, str) and identificador in prompt
 
 
+def _es_url_local(base_url: str) -> bool:
+    """Devuelve True si `base_url` apunta a un servidor local sin clave obligatoria."""
+    host = (urlparse(base_url).hostname or "").strip().lower()
+    return host in {"localhost", "127.0.0.1", "::1"}
+
+
 class ClienteModelo:
-    """Cliente de un modelo de chat compatible con OpenAI (Mistral)."""
+    """Cliente genérico de `/chat/completions` compatible con OpenAI (cloud o local)."""
 
     def __init__(
         self,
         *,
-        api_key: str,
+        api_key: str = "",
         base_url: str,
         modelo: str,
         prompt_sistema: str | None = None,
@@ -218,15 +238,22 @@ class ClienteModelo:
         inyectar_esquema: bool = False,
         cliente: httpx.Client | None = None,
         timeout_seg: float = TIMEOUT_SEG,
+        response_format: str | None = None,
+        temperature: float | None = 0,
+        top_p: float | None = None,
+        permitir_sin_clave: bool = False,
+        max_reintentos_http: int = MAX_REINTENTOS_HTTP,
+        backoff_base_seg: float = BACKOFF_BASE_SEG,
+        esperar: Callable[[float], None] = time.sleep,
     ) -> None:
-        if not api_key.strip():
-            raise ErrorModelo("Falta la clave del modelo (LLM_API_KEY en .env)")
         if not base_url.strip():
             raise ErrorModelo("Falta la URL base del modelo (LLM_BASE_URL en .env)")
         if not modelo.strip():
             raise ErrorModelo("Falta el identificador del modelo")
+        if not api_key.strip() and not (permitir_sin_clave or _es_url_local(base_url)):
+            raise ErrorModelo("Falta la clave del modelo (LLM_API_KEY en .env)")
 
-        self.api_key = api_key
+        self.api_key = api_key.strip()
         self.base_url = base_url.rstrip("/")
         self.modelo = modelo
         self.prompt_sistema = (
@@ -238,6 +265,12 @@ class ClienteModelo:
         self.inyectar_esquema = inyectar_esquema
         self._cliente = cliente
         self.timeout_seg = timeout_seg
+        self.response_format = (response_format or "").strip() or None
+        self.temperature = temperature
+        self.top_p = top_p
+        self.max_reintentos_http = max(0, int(max_reintentos_http))
+        self.backoff_base_seg = max(0.0, float(backoff_base_seg))
+        self._esperar = esperar
 
     @classmethod
     def desde_entorno(
@@ -248,25 +281,40 @@ class ClienteModelo:
     ) -> "ClienteModelo":
         """Construye el cliente con las claves del `.env`.
 
-        `rol` elige el modelo: `extraccion` (barato) o `verificacion` (más fuerte).
+        `rol` elige el modelo: `extraccion` (barato o local) o `verificacion`.
+        Para servidores locales (`localhost`, `127.0.0.1`, `::1`) o con
+        `LLM_ALLOW_NO_KEY=1`, `LLM_API_KEY` es opcional.
         """
         valores = leer_env() if variables is None else variables
         clave_modelo = (
             CLAVE_MODELO_VERIFICACION if rol == "verificacion" else CLAVE_MODELO_EXTRACCION
         )
-        faltan = [
-            clave
-            for clave in ("LLM_API_KEY", "LLM_BASE_URL", clave_modelo)
-            if not valores.get(clave, "").strip()
-        ]
+        base_url = valores.get("LLM_BASE_URL", "").strip()
+        permitir_sin_clave = valores.get("LLM_ALLOW_NO_KEY", "").strip().lower() in {
+            "1",
+            "true",
+            "si",
+            "yes",
+        }
+        obligatorias = ["LLM_BASE_URL", clave_modelo]
+        if not (permitir_sin_clave or _es_url_local(base_url)):
+            obligatorias.insert(0, "LLM_API_KEY")
+        faltan = [clave for clave in obligatorias if not valores.get(clave, "").strip()]
         if faltan:
             raise ErrorModelo(
                 "Faltan claves en .env para llamar al modelo: " + ", ".join(faltan)
             )
+        response_format = (valores.get("LLM_RESPONSE_FORMAT") or "").strip() or None
+        temperature = _leer_float_opcional(valores, "LLM_TEMPERATURE", defecto=0)
+        top_p = _leer_float_opcional(valores, "LLM_TOP_P", defecto=None)
         return cls(
-            api_key=valores["LLM_API_KEY"],
-            base_url=valores["LLM_BASE_URL"],
+            api_key=valores.get("LLM_API_KEY", ""),
+            base_url=base_url,
             modelo=valores[clave_modelo],
+            response_format=response_format,
+            temperature=temperature,
+            top_p=top_p,
+            permitir_sin_clave=permitir_sin_clave,
         )
 
     @property
@@ -404,31 +452,63 @@ class ClienteModelo:
         cuerpo: dict[str, Any] = {
             "model": self.modelo,
             "messages": list(mensajes),
-            # Temperatura 0: la misma entrada debe dar la misma ficha, para que
-            # una repetición sea comparable (Fase 2, "notas reproducibles").
-            # Mistral exige `top_p: 1` con `temperature: 0` (código 3054:
-            # "top_p must be 1 when using greedy sampling"); sin él, modelos
-            # como `mistral-large-latest` responden HTTP 400.
-            "temperature": 0,
-            "top_p": 1,
         }
+        # Temperatura 0: la misma entrada debe dar la misma ficha, para que
+        # una repetición sea comparable (Fase 2, "notas reproducibles").
+        # Mistral exige `top_p: 1` con `temperature: 0` (código 3054).
+        # Ambos son opcionales/configurables para modelos que los rechacen.
+        if self.temperature is not None:
+            cuerpo["temperature"] = self.temperature
+        if self.top_p is not None:
+            cuerpo["top_p"] = self.top_p
         if herramientas:
             cuerpo["tools"] = list(herramientas)
+        elif self.response_format:
+            # Solo en el turno final (sin herramientas) para no interferir con
+            # el function calling.
+            cuerpo["response_format"] = {"type": self.response_format}
+
         propio = self._cliente is None
         cliente_http = self._cliente or httpx.Client(timeout=self.timeout_seg)
+        cabeceras = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
+        respuesta: httpx.Response | None = None
         try:
-            respuesta = cliente_http.post(
-                self.url_completions,
-                json=cuerpo,
-                headers={"Authorization": f"Bearer {self.api_key}"},
-            )
-        except httpx.HTTPError as exc:
-            raise ErrorModelo(
-                f"No se pudo llamar a {self.url_completions}: {exc}"
-            ) from exc
+            for intento in range(self.max_reintentos_http + 1):
+                try:
+                    respuesta = cliente_http.post(
+                        self.url_completions,
+                        json=cuerpo,
+                        headers=cabeceras,
+                    )
+                except (httpx.TimeoutException, httpx.ConnectError) as exc:
+                    if intento >= self.max_reintentos_http:
+                        raise ErrorModelo(
+                            f"No se pudo llamar a {self.url_completions}: {exc}"
+                        ) from exc
+                    self._esperar(self.backoff_base_seg * (2**intento))
+                    continue
+                except httpx.HTTPError as exc:
+                    raise ErrorModelo(
+                        f"No se pudo llamar a {self.url_completions}: {exc}"
+                    ) from exc
+
+                if (
+                    respuesta.status_code in ESTADOS_REINTENTABLES
+                    and intento < self.max_reintentos_http
+                ):
+                    espera = _espera_reintento(
+                        respuesta.headers.get("retry-after"),
+                        base=self.backoff_base_seg,
+                        intento=intento,
+                    )
+                    self._esperar(espera)
+                    continue
+                break
         finally:
             if propio:
                 cliente_http.close()
+
+        assert respuesta is not None
 
         if respuesta.status_code >= 400:
             cuerpo_error = respuesta.text
@@ -463,6 +543,37 @@ class ClienteModelo:
             tokens_entrada=int(uso_bruto.get("prompt_tokens") or 0),
             tokens_salida=int(uso_bruto.get("completion_tokens") or 0),
         )
+
+
+def _espera_reintento(
+    retry_after: str | None, *, base: float, intento: int
+) -> float:
+    """Segundos de espera antes de reintentar, respetando `Retry-After` numérico."""
+    if retry_after:
+        try:
+            segundos = float(retry_after.strip())
+            if segundos >= 0:
+                return min(segundos, MAX_ESPERA_RETRY_AFTER_SEG)
+        except ValueError:
+            pass
+    return base * (2**intento)
+
+
+def _leer_float_opcional(
+    variables: Mapping[str, str], clave: str, *, defecto: float | None
+) -> float | None:
+    """Lee un parámetro de muestreo desde `.env` (`none`/`omitir` lo desactiva)."""
+    if clave not in variables:
+        return defecto
+    crudo = variables[clave].strip()
+    if not crudo or crudo.casefold() in {"none", "null", "omitir", "auto"}:
+        return None
+    try:
+        return float(crudo)
+    except ValueError as exc:
+        raise ErrorModelo(
+            f"Valor inválido para {clave} en .env: {crudo!r} (esperado número o 'none')"
+        ) from exc
 
 
 def _mensaje_asistente(mensaje: Mapping[str, Any]) -> dict[str, Any]:

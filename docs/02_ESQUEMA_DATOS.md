@@ -180,7 +180,9 @@ CREATE TABLE ofertas (
   descripcion           TEXT,                -- texto de la oferta (migración 004)
   empleador             TEXT,                -- quién contrata, o 'No verificado' (004)
   empleador_cita        TEXT,                -- fragmento literal que lo respalda (004)
-  publicada_por_agencia INTEGER NOT NULL DEFAULT 0  -- 0 / 1 (migración 005)
+  publicada_por_agencia INTEGER NOT NULL DEFAULT 0, -- 0 / 1 (migración 005)
+  archivada             INTEGER NOT NULL DEFAULT 0, -- 0 / 1 (migración 017)
+  archivada_en          TEXT                 -- timestamp UTC de archivado (migración 017)
 );
 
 CREATE TABLE candidaturas (
@@ -192,7 +194,9 @@ CREATE TABLE candidaturas (
   contacto           TEXT,
   proximo_paso       TEXT,
   fecha_proximo_paso TEXT,
-  notas              TEXT
+  notas              TEXT,
+  archivada          INTEGER NOT NULL DEFAULT 0, -- 0 / 1 (migración 017)
+  archivada_en       TEXT                 -- timestamp UTC de archivado (migración 017)
 );
 
 CREATE TABLE ejecuciones (

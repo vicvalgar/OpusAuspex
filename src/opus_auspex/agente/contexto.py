@@ -39,11 +39,54 @@ __all__ = [
     "EXTRACTOS_COMPLETOS",
     "FRACCION_RESUMENES",
     "MAX_CARACTERES_RESUMEN",
+    "SENALES_RELEVANCIA",
     "Contexto",
     "Pagina",
     "construir_contexto",
     "resumir_dos_lineas",
+    "seleccionar_pasajes_relevantes",
 ]
+
+#: Señales léxicas (en minúsculas sin tildes) para priorizar párrafos intactos
+#: cuando una página no cabe entera en el cupo de contexto.
+SENALES_RELEVANCIA: tuple[str, ...] = (
+    "empleado",
+    "plantilla",
+    "equipo",
+    "oficina",
+    "sede",
+    "ubicacion",
+    "remoto",
+    "hibrido",
+    "presencial",
+    "practica",
+    "beca",
+    "becario",
+    "intern",
+    "junior",
+    "convenio",
+    "datos",
+    "data",
+    "analytics",
+    "sql",
+    "power bi",
+    "python",
+    "business intelligence",
+    "ingresos",
+    "facturacion",
+    "beneficio",
+    "financiacion",
+    "ere",
+    "despido",
+    "sancion",
+    "multa",
+    "cnmc",
+    "aepd",
+    "cnmv",
+    "judicial",
+    "fraude",
+    "borme",
+)
 
 #: Cuántos extractos van completos. Lo fija S6.
 EXTRACTOS_COMPLETOS = 3
@@ -151,6 +194,61 @@ def _bloques_resumen(anteriores: Sequence[Pagina], *, tope: int) -> list[str]:
     return bloques
 
 
+def seleccionar_pasajes_relevantes(
+    texto: str,
+    tope: int,
+    *,
+    senales: Sequence[str] = SENALES_RELEVANCIA,
+) -> str:
+    """Devuelve trozos literales intactos priorizando los más relevantes al cupo.
+
+    Si el texto ya cabe en `tope`, lo devuelve sin tocar. Cuando supera el cupo,
+    mantiene la cabecera y añade párrafos literales completos ordenados por
+    densidad de señales (preservando su orden original), sin alterar ni un solo
+    carácter de cada fragmento para que la verificación de citas siga exacta.
+    """
+    if tope <= 0:
+        return ""
+    if len(texto) <= tope:
+        return texto
+
+    bloques = [b.strip() for b in re.split(r"\n{2,}", texto) if b.strip()]
+    if len(bloques) <= 1:
+        return _recortar(texto, tope)
+
+    def _puntuar(indice: int, bloque: str) -> tuple[int, int]:
+        if indice == 0:
+            return (10_000, 0)
+        bajo = _sin_tildes_basico(bloque)
+        hits = sum(1 for senal in senales if senal in bajo)
+        return (hits, -indice)
+
+    separador = "\n[…]\n"
+    indices_ordenados = sorted(
+        range(len(bloques)),
+        key=lambda i: _puntuar(i, bloques[i]),
+        reverse=True,
+    )
+    elegidos: list[int] = []
+    usados = 0
+    for idx in indices_ordenados:
+        extra = len(bloques[idx]) + (len(separador) if elegidos else 0)
+        if usados + extra <= tope:
+            elegidos.append(idx)
+            usados += extra
+        elif not elegidos:
+            return _recortar(bloques[idx], tope)
+
+    elegidos.sort()
+    return separador.join(bloques[i] for i in elegidos)
+
+
+def _sin_tildes_basico(texto: str) -> str:
+    """Normalización rápida local para puntuar relevancia sin importar `tools`."""
+    tabla = str.maketrans("áéíóúüñÁÉÍÓÚÜÑ", "aeiouunaeiouun")
+    return texto.translate(tabla).lower()
+
+
 def construir_contexto(
     paginas: Sequence[Pagina],
     *,
@@ -188,7 +286,9 @@ def construir_contexto(
         if hueco <= 0:
             # No cabe ni la cabecera: se omite en vez de dejar un bloque vacío.
             continue
-        bloques_completos.append(cabecera + _recortar(pagina.texto, hueco))
+        bloques_completos.append(
+            cabecera + seleccionar_pasajes_relevantes(pagina.texto, hueco)
+        )
 
     texto = "\n\n".join(bloques_resumen + bloques_completos)
     return Contexto(

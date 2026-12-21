@@ -334,7 +334,11 @@ def _desplazamiento_verificado(
     if modalidad is None:
         return None, "la modalidad no está verificada"
 
-    distancia = _valor_verificado(datos, "distancia_min_coche")
+    distancia = _valor_verificado(datos, "distancia_min_origen")
+    if distancia is None:
+        distancia = _valor_verificado(datos, "distancia_min_coche")
+    if distancia is None:
+        distancia = _valor_verificado(datos, "distancia_min_coche_espartinas")
     fuente_distancia = "ficha"
     if distancia is None and distancia_oferta_min is not None:
         distancia = distancia_oferta_min

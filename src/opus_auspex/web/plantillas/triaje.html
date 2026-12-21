@@ -10,21 +10,27 @@
   {% set pagina_activa = "triaje" %}
   {% include "_nav.html" %}
 
-  {% set hay_filtros = filtro_sevilla or filtro_remoto or filtro_europa or filtro_datos or filtro_practicas or filtro_primer_empleo or filtro_sin_senior or filtro_con_oferta or filtro_nov_may or filtro_idioma %}
-  {% set preset_primer_empleo = filtro_datos and filtro_primer_empleo and filtro_sevilla and filtro_remoto and filtro_con_oferta and not filtro_practicas and not filtro_sin_senior %}
-  {% set preset_sin_senior = filtro_datos and filtro_sin_senior and filtro_sevilla and filtro_remoto and filtro_con_oferta and not filtro_practicas and not filtro_primer_empleo %}
-  {% set preset_sevilla = filtro_sevilla and filtro_datos and not filtro_con_oferta and not filtro_practicas and not filtro_primer_empleo and not filtro_sin_senior and not filtro_remoto %}
+  {% set hay_filtros = filtro_sevilla or filtro_remoto or filtro_europa or filtro_datos or filtro_practicas or filtro_primer_empleo or filtro_sin_senior or filtro_con_oferta or filtro_nov_may or filtro_idioma or filtro_recientes %}
+  {% set preset_recientes = filtro_datos and filtro_sin_senior and filtro_sevilla and filtro_remoto and filtro_con_oferta and filtro_recientes and not filtro_practicas and not filtro_primer_empleo %}
+  {% set preset_primer_empleo = filtro_datos and filtro_primer_empleo and filtro_sevilla and filtro_remoto and filtro_con_oferta and not filtro_practicas and not filtro_sin_senior and not filtro_recientes %}
+  {% set preset_sin_senior = filtro_datos and filtro_sin_senior and filtro_sevilla and filtro_remoto and filtro_con_oferta and not filtro_practicas and not filtro_primer_empleo and not filtro_recientes %}
+  {% set preset_sevilla = filtro_sevilla and filtro_datos and not filtro_con_oferta and not filtro_practicas and not filtro_primer_empleo and not filtro_sin_senior and not filtro_remoto and not filtro_recientes %}
 
   <main class="triaje-shell" id="triaje-card">
     <div class="triaje-barra">
       <details class="triaje-filtros-popover">
         <summary>
-          {% if preset_primer_empleo %}Mi Primer Empleo{% elif preset_sin_senior %}Sin senior{% elif preset_sevilla %}Prospección local{% elif hay_filtros %}Filtros activos{% else %}Todos los perfiles{% endif %}
+          {% if preset_recientes %}Últimos {{ dias_recientes or 14 }} días{% elif preset_primer_empleo %}Mi Primer Empleo{% elif preset_sin_senior %}Sin senior{% elif preset_sevilla %}Prospección local{% elif hay_filtros %}Filtros activos{% else %}Todos los perfiles{% endif %}
           <span aria-hidden="true">▾</span>
         </summary>
         <div class="triaje-filtros-panel">
           <p class="triaje-filtros-titulo">Modos rápidos</p>
           <div class="triaje-filtros-grupo">
+            <a href="/triaje?datos=1&sin_senior=1&sevilla=1&remoto=1&con_oferta=1&recientes=1"
+               class="triaje-preset-pill {% if preset_recientes %}activa-preset{% endif %}"
+               title="Ofertas de tu perfil en tu ámbito o Remoto sin senior de los últimos {{ dias_recientes or 14 }} días">
+              Últimos {{ dias_recientes or 14 }} días <span class="triaje-preset-count">{{ conteos_presets.recientes_14d if conteos_presets else 0 }}</span>
+            </a>
             <a href="/triaje?datos=1&primer_empleo=1&sevilla=1&remoto=1&con_oferta=1"
                class="triaje-preset-pill {% if preset_primer_empleo %}activa-preset{% endif %}"
                title="Prácticas y puestos junior de tu perfil en tu ámbito o Remoto">
@@ -54,6 +60,7 @@
             <a href="{{ url_filtro(nov_may=not filtro_nov_may) }}" class="triaje-filtro-pill {% if filtro_nov_may %}activa{% endif %}">Nov–Mayo</a>
             <a href="{{ url_filtro(idioma_ok=not filtro_idioma) }}" class="triaje-filtro-pill {% if filtro_idioma %}activa{% endif %}">ES / EN</a>
             <a href="{{ url_filtro(con_oferta=not filtro_con_oferta) }}" class="triaje-filtro-pill {% if filtro_con_oferta %}activa{% endif %}">Solo activas</a>
+            <a href="{{ url_filtro(recientes=not filtro_recientes) }}" class="triaje-filtro-pill {% if filtro_recientes %}activa{% endif %}">Últimos {{ dias_recientes or 14 }} días</a>
             {% if hay_filtros %}
             <a href="/triaje" class="triaje-filtro-reset">Limpiar</a>
             {% endif %}
@@ -62,9 +69,11 @@
       </details>
 
       <div class="triaje-badge-progreso">
-        <span>Pendientes: <strong>{{ tarjeta.total_pendientes if tarjeta else 0 }}</strong></span>
+        <span>Pendientes: <strong>{{ total_pendientes if total_pendientes is defined else (tarjeta.total_pendientes if tarjeta else 0) }}</strong></span>
         <span>·</span>
-        <span>Hoy: <strong>{{ tarjeta.votadas_hoy if tarjeta else 0 }}</strong></span>
+        <span title="Ofertas pendientes publicadas o vistas hace {{ dias_recientes or 14 }} días o menos">≤{{ dias_recientes or 14 }}d: <strong>{{ total_recientes if total_recientes is defined else (tarjeta.total_recientes if tarjeta else 0) }}</strong></span>
+        <span>·</span>
+        <span>Hoy: <strong>{{ votadas_hoy if votadas_hoy is defined else (tarjeta.votadas_hoy if tarjeta else 0) }}</strong></span>
       </div>
 
       <form method="post" action="/triaje/deshacer">
@@ -78,6 +87,7 @@
         <input type="hidden" name="con_oferta" value="{{ '1' if filtro_con_oferta else '' }}">
         <input type="hidden" name="nov_may" value="{{ '1' if filtro_nov_may else '' }}">
         <input type="hidden" name="idioma_ok" value="{{ '1' if filtro_idioma else '' }}">
+        <input type="hidden" name="recientes" value="{{ '1' if filtro_recientes else '' }}">
         <button type="submit" class="triaje-btn-deshacer" title="Deshacer el último voto">Deshacer</button>
       </form>
     </div>
@@ -147,6 +157,9 @@
               {% if tarjeta.oferta_nivel %}
               <span class="tinder-meta-tag tinder-meta-nivel">{{ tarjeta.oferta_nivel|capitalize }}</span>
               {% endif %}
+              {% if tarjeta.match_cv %}
+              <span class="tinder-meta-tag tinder-meta-cv tinder-meta-cv-{{ tarjeta.match_cv.nivel }}" title="{{ tarjeta.match_cv.tooltip }}">{{ tarjeta.match_cv.etiqueta }}</span>
+              {% endif %}
               {% if tarjeta.oferta_retribucion %}
               <span class="tinder-meta-tag tinder-meta-salario">{{ tarjeta.oferta_retribucion }}</span>
               {% endif %}
@@ -161,26 +174,52 @@
               {% endif %}
             </div>
             {% if tarjeta.oferta_id %}
-            <form method="post" action="/triaje/saltar-oferta">
-              <input type="hidden" name="oferta_id" value="{{ tarjeta.oferta_id }}">
-              <input type="hidden" name="empresa_id" value="{{ tarjeta.empresa_id }}">
-              <input type="hidden" name="saltadas" value="{{ saltadas }}">
-              <input type="hidden" name="sevilla" value="{{ '1' if filtro_sevilla else '' }}">
-              <input type="hidden" name="remoto" value="{{ '1' if filtro_remoto else '' }}">
-              <input type="hidden" name="europa" value="{{ '1' if filtro_europa else '' }}">
-              <input type="hidden" name="datos" value="{{ '1' if filtro_datos else '' }}">
-              <input type="hidden" name="practicas" value="{{ '1' if filtro_practicas else '' }}">
-              <input type="hidden" name="primer_empleo" value="{{ '1' if filtro_primer_empleo else '' }}">
-              <input type="hidden" name="sin_senior" value="{{ '1' if filtro_sin_senior else '' }}">
-              <input type="hidden" name="con_oferta" value="{{ '1' if filtro_con_oferta else '' }}">
-              <input type="hidden" name="nov_may" value="{{ '1' if filtro_nov_may else '' }}">
-              <input type="hidden" name="idioma_ok" value="{{ '1' if filtro_idioma else '' }}">
-              <button type="submit" class="btn-saltar-oferta" title="Omite solo esta oferta y mantiene la empresa">
-                Saltar oferta
-              </button>
-            </form>
+            <div class="tinder-oferta-acciones">
+              <form method="post" action="/triaje/saltar-oferta">
+                <input type="hidden" name="oferta_id" value="{{ tarjeta.oferta_id }}">
+                <input type="hidden" name="empresa_id" value="{{ tarjeta.empresa_id }}">
+                <input type="hidden" name="saltadas" value="{{ saltadas }}">
+                <input type="hidden" name="sevilla" value="{{ '1' if filtro_sevilla else '' }}">
+                <input type="hidden" name="remoto" value="{{ '1' if filtro_remoto else '' }}">
+                <input type="hidden" name="europa" value="{{ '1' if filtro_europa else '' }}">
+                <input type="hidden" name="datos" value="{{ '1' if filtro_datos else '' }}">
+                <input type="hidden" name="practicas" value="{{ '1' if filtro_practicas else '' }}">
+                <input type="hidden" name="primer_empleo" value="{{ '1' if filtro_primer_empleo else '' }}">
+                <input type="hidden" name="sin_senior" value="{{ '1' if filtro_sin_senior else '' }}">
+                <input type="hidden" name="con_oferta" value="{{ '1' if filtro_con_oferta else '' }}">
+                <input type="hidden" name="nov_may" value="{{ '1' if filtro_nov_may else '' }}">
+                <input type="hidden" name="idioma_ok" value="{{ '1' if filtro_idioma else '' }}">
+                <input type="hidden" name="recientes" value="{{ '1' if filtro_recientes else '' }}">
+                <button type="submit" class="btn-saltar-oferta" title="Omite solo esta oferta y mantiene la empresa">
+                  Saltar oferta
+                </button>
+              </form>
+              <form method="post" action="/triaje/archivar-oferta">
+                <input type="hidden" name="oferta_id" value="{{ tarjeta.oferta_id }}">
+                <input type="hidden" name="empresa_id" value="{{ tarjeta.empresa_id }}">
+                <input type="hidden" name="saltadas" value="{{ saltadas }}">
+                <input type="hidden" name="sevilla" value="{{ '1' if filtro_sevilla else '' }}">
+                <input type="hidden" name="remoto" value="{{ '1' if filtro_remoto else '' }}">
+                <input type="hidden" name="europa" value="{{ '1' if filtro_europa else '' }}">
+                <input type="hidden" name="datos" value="{{ '1' if filtro_datos else '' }}">
+                <input type="hidden" name="practicas" value="{{ '1' if filtro_practicas else '' }}">
+                <input type="hidden" name="primer_empleo" value="{{ '1' if filtro_primer_empleo else '' }}">
+                <input type="hidden" name="sin_senior" value="{{ '1' if filtro_sin_senior else '' }}">
+                <input type="hidden" name="con_oferta" value="{{ '1' if filtro_con_oferta else '' }}">
+                <input type="hidden" name="nov_may" value="{{ '1' if filtro_nov_may else '' }}">
+                <input type="hidden" name="idioma_ok" value="{{ '1' if filtro_idioma else '' }}">
+                <input type="hidden" name="recientes" value="{{ '1' if filtro_recientes else '' }}">
+                <button type="submit" class="btn-saltar-oferta btn-archivar-oferta" title="Marca esta oferta como cerrada/ocupada y la archiva">
+                  Ya cerrada
+                </button>
+              </form>
+            </div>
             {% endif %}
           </div>
+        </div>
+        {% elif oferta_archivada %}
+        <div class="tinder-oferta-saltada-aviso">
+          Oferta marcada como cerrada y archivada · No hay más ofertas activas para este filtro, pero puedes seguir valorando <strong>{{ tarjeta.empresa }}</strong>.
         </div>
         {% elif oferta_saltada %}
         <div class="tinder-oferta-saltada-aviso">
@@ -227,6 +266,7 @@
             {% endif %}
             <a class="tinder-chip" href="https://www.google.com/search?q={{ tarjeta.empresa|urlencode }}+noticias&tbm=nws" target="_blank" rel="noopener noreferrer">Noticias</a>
             <a class="tinder-chip" href="/empresa/{{ tarjeta.empresa_id }}">Ver ficha completa</a>
+            <a class="tinder-chip" href="/candidaturas/nueva?empresa_id={{ tarjeta.empresa_id }}{% if tarjeta.oferta_id %}&oferta_id={{ tarjeta.oferta_id }}{% endif %}">Crear candidatura</a>
           </div>
         </details>
       </article>
@@ -248,6 +288,7 @@
       <input type="hidden" name="con_oferta" value="{{ '1' if filtro_con_oferta else '' }}">
       <input type="hidden" name="nov_may" value="{{ '1' if filtro_nov_may else '' }}">
       <input type="hidden" name="idioma_ok" value="{{ '1' if filtro_idioma else '' }}">
+      <input type="hidden" name="recientes" value="{{ '1' if filtro_recientes else '' }}">
 
       <div class="triaje-botones-circulares">
         <button type="submit" name="voto" value="dislike" id="btn-dislike" class="tinder-btn btn-tinder-dislike" title="Descartar empresa (← / A)">

@@ -156,6 +156,7 @@
         <th scope="col">Tipo</th>
         <th scope="col">Estado</th>
         <th scope="col">Fecha límite</th>
+        <th scope="col">Archivo</th>
       </tr>
     </thead>
     <tbody>
@@ -195,8 +196,23 @@
         <td>{{ oferta.modalidad_texto }}</td>
         <td class="num">{{ oferta.distancia_texto }}</td>
         <td>{{ oferta.tipo_titulo or "No verificado" }}</td>
-        <td>{{ oferta.estado or "No verificado" }}</td>
+        <td>
+          {{ oferta.estado or "No verificado" }}
+          {% if oferta.archivada %}<span class="etiqueta">Archivada</span>{% endif %}
+        </td>
         <td>{{ oferta.fecha_limite or "No indicada" }}</td>
+        <td>
+          <form method="post" action="/ofertas/{{ oferta.id }}/archivar">
+            <input type="hidden" name="volver" value="{{ volver }}">
+            {% if oferta.archivada %}
+            <input type="hidden" name="accion" value="restaurar">
+            <button class="boton boton-pequeno boton-secundario" type="submit">Restaurar</button>
+            {% else %}
+            <input type="hidden" name="caducada" value="1">
+            <button class="boton boton-pequeno boton-secundario" type="submit" title="Marca esta oferta como cerrada/caducada y la archiva">Marcar cerrada</button>
+            {% endif %}
+          </form>
+        </td>
       </tr>
       {% endfor %}
     </tbody>

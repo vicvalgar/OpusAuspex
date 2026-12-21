@@ -29,11 +29,15 @@ sea exactamente uno de los permitidos.
 
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime, timezone
+from urllib.parse import urlparse
+
+from ..ofertas.keywords import MatchCV, keywords_de_ofertas, resumen_match_cv
 
 #: Estados canónicos, los mismos del `CHECK` de `candidaturas.estado`.
 ESTADOS = ("Pendiente", "Enviada", "Entrevista", "Oferta", "Descartada", "Sin respuesta")
@@ -41,8 +45,57 @@ ESTADOS = ("Pendiente", "Enviada", "Entrevista", "Oferta", "Descartada", "Sin re
 #: Estado con el que nace una candidatura (`DEFAULT` de la tabla).
 ESTADO_POR_DEFECTO = "Pendiente"
 
+#: Canales sugeridos para trazabilidad de conversión (se admiten también libres).
+CANALES = (
+    "Web corporativa",
+    "LinkedIn",
+    "Tecnoempleo",
+    "Manfred",
+    "Portal universitario",
+    "Referido",
+    "Prospección directa",
+    "Otro",
+)
+
+#: Tipos de evento permitidos en `candidatura_eventos` (mismo CHECK que migración 018).
+TIPOS_EVENTO = (
+    "creacion",
+    "cambio_estado",
+    "cv_enviado",
+    "llamada_rrhh",
+    "prueba_tecnica",
+    "entrevista",
+    "follow_up",
+    "feedback",
+    "nota",
+)
+
+ETIQUETAS_EVENTO = {
+    "creacion": "Candidatura creada",
+    "cambio_estado": "Cambio de estado",
+    "cv_enviado": "CV enviado",
+    "llamada_rrhh": "Llamada RRHH",
+    "prueba_tecnica": "Prueba técnica",
+    "entrevista": "Entrevista",
+    "follow_up": "Follow-up",
+    "feedback": "Feedback",
+    "nota": "Nota",
+}
+
+#: Días sin movimiento tras enviar antes de avisar de seguimiento pendiente.
+DIAS_SIN_RESPUESTA_AVISO = 10
+
 #: Campos de texto libre que se pueden escribir desde la web.
-CAMPOS_TEXTO = ("contacto", "proximo_paso", "notas")
+CAMPOS_TEXTO = (
+    "contacto",
+    "proximo_paso",
+    "notas",
+    "cv_usado",
+    "canal",
+    "enlace_portal",
+    "salario_ofrecido",
+    "motivo_descarte_propio",
+)
 
 #: Campos de fecha. Se guardan como texto `AAAA-MM-DD`, igual que el resto de
 #: fechas de la base, para que ordenar como texto ordene como fecha.
@@ -71,6 +124,9 @@ PATRON_FECHA = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 SQL_CANDIDATURAS = """
 SELECT c.id, c.empresa_id, c.oferta_id, c.estado, c.fecha_contacto, c.contacto,
        c.proximo_paso, c.fecha_proximo_paso, c.notas,
+       c.cv_usado, c.canal, c.enlace_portal, c.salario_ofrecido,
+       c.motivo_descarte_propio, c.actualizada_en,
+       COALESCE(c.archivada, 0) AS archivada, c.archivada_en,
        e.nombre AS empresa, o.titulo AS oferta_titulo
 FROM candidaturas AS c
 JOIN empresas AS e ON e.id = c.empresa_id
@@ -136,11 +192,29 @@ class CandidaturaDetalle:
     proximo_paso: str | None = None
     fecha_proximo_paso: str | None = None
     notas: str | None = None
+    archivada: bool = False
+    archivada_en: str | None = None
+    cv_usado: str | None = None
+    canal: str | None = None
+    enlace_portal: str | None = None
+    salario_ofrecido: str | None = None
+    motivo_descarte_propio: str | None = None
+    actualizada_en: str | None = None
 
     @property
     def es_espontanea(self) -> bool:
         """Sin oferta asociada: es el caso normal en track `prospeccion`."""
         return self.oferta_id is None
+
+    def dias_sin_movimiento(self, hoy: date | None = None) -> int | None:
+        """Días desde el último contacto o actualización (solo para candidaturas abiertas)."""
+        if self.archivada or self.estado not in ("Enviada", "Entrevista"):
+            return None
+        referencia = self.actualizada_en or self.fecha_contacto
+        if not referencia or not fecha_valida(referencia[:10]):
+            return None
+        dia_hoy = hoy or date.today()
+        return max((dia_hoy - date.fromisoformat(referencia[:10])).days, 0)
 
     def como_valores(self) -> dict[str, str]:
         """Los campos como texto, para rellenar el formulario de edición."""
@@ -153,7 +227,68 @@ class CandidaturaDetalle:
             "proximo_paso": self.proximo_paso or "",
             "fecha_proximo_paso": self.fecha_proximo_paso or "",
             "notas": self.notas or "",
+            "cv_usado": self.cv_usado or "",
+            "canal": self.canal or "",
+            "enlace_portal": self.enlace_portal or "",
+            "salario_ofrecido": self.salario_ofrecido or "",
+            "motivo_descarte_propio": self.motivo_descarte_propio or "",
         }
+
+
+@dataclass(frozen=True)
+class EventoCandidatura:
+    """Un hito o transición registrado en el timeline de una candidatura."""
+
+    id: int
+    candidatura_id: int
+    tipo: str
+    estado_anterior: str | None
+    estado_nuevo: str | None
+    nota: str | None
+    fecha: str
+    creado_en: str
+
+    @property
+    def etiqueta(self) -> str:
+        """Etiqueta legible del evento."""
+        if self.tipo == "cambio_estado" and self.estado_nuevo:
+            origen = self.estado_anterior or "—"
+            return f"{origen} → {self.estado_nuevo}"
+        return ETIQUETAS_EVENTO.get(self.tipo, self.tipo)
+
+
+@dataclass(frozen=True)
+class MetricasEmbudo:
+    """Resumen cuantitativo del embudo de candidaturas."""
+
+    total: int
+    enviadas: int
+    respuestas: int
+    entrevistas: int
+    ofertas: int
+    pct_respuesta: float
+    pct_entrevista: float
+    pct_oferta: float
+
+
+@dataclass(frozen=True)
+class PreparacionCandidatura:
+    """Hoja de preparación de entrevista/candidatura generada a coste 0 LLM."""
+
+    candidatura: CandidaturaDetalle
+    empresa_web: str | None
+    sector: str | None
+    nota_encaje: float | None
+    cobertura: float | None
+    banda: str | None
+    justificacion: str | None
+    citas_clave: tuple[dict[str, str], ...]
+    datos_a_verificar: tuple[str, ...]
+    notas_empresa: tuple[str, ...]
+    match_cv: MatchCV | None
+    keywords_tengo: tuple[str, ...]
+    keywords_falta: tuple[str, ...]
+    eventos: tuple[EventoCandidatura, ...]
 
 
 @dataclass(frozen=True)
@@ -189,12 +324,31 @@ def _fila(fila: sqlite3.Row) -> CandidaturaDetalle:
         proximo_paso=fila["proximo_paso"],
         fecha_proximo_paso=fila["fecha_proximo_paso"],
         notas=fila["notas"],
+        archivada=bool(fila["archivada"]),
+        archivada_en=fila["archivada_en"],
+        cv_usado=fila["cv_usado"],
+        canal=fila["canal"],
+        enlace_portal=fila["enlace_portal"],
+        salario_ofrecido=fila["salario_ofrecido"],
+        motivo_descarte_propio=fila["motivo_descarte_propio"],
+        actualizada_en=fila["actualizada_en"],
     )
 
 
-def leer_candidaturas(conexion: sqlite3.Connection) -> list[CandidaturaDetalle]:
-    """Todas las candidaturas, con lo que hay que atender antes primero."""
-    return [_fila(fila) for fila in conexion.execute(SQL_CANDIDATURAS + SQL_ORDEN)]
+def leer_candidaturas(
+    conexion: sqlite3.Connection, *, incluir_archivadas: bool = False
+) -> list[CandidaturaDetalle]:
+    """Las candidaturas registradas, ocultando las archivadas por defecto."""
+    filtro = "" if incluir_archivadas else "WHERE COALESCE(c.archivada, 0) = 0 "
+    return [_fila(fila) for fila in conexion.execute(SQL_CANDIDATURAS + filtro + SQL_ORDEN)]
+
+
+def contar_archivadas(conexion: sqlite3.Connection) -> int:
+    """Número de candidaturas archivadas."""
+    fila = conexion.execute(
+        "SELECT COUNT(*) FROM candidaturas WHERE COALESCE(archivada, 0) = 1"
+    ).fetchone()
+    return int(fila[0]) if fila else 0
 
 
 def leer_de_empresa(
@@ -392,15 +546,20 @@ def crear(conexion: sqlite3.Connection, datos: Mapping[str, str]) -> Resultado:
     oferta_id = _oferta_validada(conexion, datos.get("oferta_id"), empresa_id, errores)
     textos = {campo: _texto(datos.get(campo)) for campo in CAMPOS_TEXTO}
     fechas = {campo: _fecha_validada(campo, datos.get(campo), errores) for campo in CAMPOS_FECHA}
+    _validar_enlace_portal(textos.get("enlace_portal"), errores)
 
     if errores:
         return Resultado(errores=tuple(errores), valores=valores)
 
+    hoy_iso = date.today().isoformat()
+    ahora_iso = datetime.now(timezone.utc).isoformat()
     with conexion:
         cursor = conexion.execute(
             "INSERT INTO candidaturas (empresa_id, oferta_id, estado, fecha_contacto,"
-            " contacto, proximo_paso, fecha_proximo_paso, notas)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            " contacto, proximo_paso, fecha_proximo_paso, notas,"
+            " cv_usado, canal, enlace_portal, salario_ofrecido,"
+            " motivo_descarte_propio, actualizada_en)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 empresa_id,
                 oferta_id,
@@ -410,9 +569,29 @@ def crear(conexion: sqlite3.Connection, datos: Mapping[str, str]) -> Resultado:
                 textos["proximo_paso"],
                 fechas["fecha_proximo_paso"],
                 textos["notas"],
+                textos["cv_usado"],
+                textos["canal"],
+                textos["enlace_portal"],
+                textos["salario_ofrecido"],
+                textos["motivo_descarte_propio"],
+                hoy_iso,
             ),
         )
         candidatura_id = int(cursor.lastrowid)
+        conexion.execute(
+            "INSERT INTO candidatura_eventos (candidatura_id, tipo, estado_anterior,"
+            " estado_nuevo, nota, fecha, creado_en)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                candidatura_id,
+                "creacion",
+                None,
+                estado,
+                f"Canal: {textos['canal']}" if textos.get("canal") else None,
+                fechas["fecha_contacto"] or hoy_iso,
+                ahora_iso,
+            ),
+        )
     return Resultado(ok=True, candidatura=leer_candidatura(conexion, candidatura_id))
 
 
@@ -447,6 +626,8 @@ def actualizar(
     for campo in CAMPOS_TEXTO:
         if campo in datos:
             cambios[campo] = _texto(datos.get(campo))
+    if "enlace_portal" in cambios:
+        _validar_enlace_portal(cambios["enlace_portal"], errores)  # type: ignore[arg-type]
     for campo in CAMPOS_FECHA:
         if campo in datos:
             if _texto(datos.get(campo)) is None:
@@ -464,13 +645,304 @@ def actualizar(
         )
 
     if cambios:
+        hoy_iso = date.today().isoformat()
+        ahora_iso = datetime.now(timezone.utc).isoformat()
+        cambios["actualizada_en"] = hoy_iso
         asignaciones = ", ".join(f"{campo} = ?" for campo in cambios)
         with conexion:
             conexion.execute(
                 f"UPDATE candidaturas SET {asignaciones} WHERE id = ?",
                 (*cambios.values(), candidatura_id),
             )
+            nuevo_estado = cambios.get("estado")
+            if isinstance(nuevo_estado, str) and nuevo_estado != actual.estado:
+                conexion.execute(
+                    "INSERT INTO candidatura_eventos (candidatura_id, tipo,"
+                    " estado_anterior, estado_nuevo, nota, fecha, creado_en)"
+                    " VALUES (?, 'cambio_estado', ?, ?, ?, ?, ?)",
+                    (candidatura_id, actual.estado, nuevo_estado, None, hoy_iso, ahora_iso),
+                )
     return Resultado(ok=True, candidatura=leer_candidatura(conexion, candidatura_id))
+
+
+def _validar_enlace_portal(valor: str | None, errores: list[str]) -> None:
+    """Si viene un enlace al portal, exige http:// o https://."""
+    if not valor:
+        return
+    parsed = urlparse(valor)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        errores.append("El enlace del portal debe empezar por http:// o https://.")
+
+
+def registrar_evento(
+    conexion: sqlite3.Connection,
+    candidatura_id: int,
+    *,
+    tipo: str,
+    nota: str | None = None,
+    fecha: str | None = None,
+) -> EventoCandidatura | None:
+    """Añade un hito manual al timeline y actualiza `actualizada_en`."""
+    actual = leer_candidatura(conexion, candidatura_id)
+    if actual is None:
+        return None
+    tipo_limpio = tipo.strip() if tipo else "nota"
+    if tipo_limpio not in TIPOS_EVENTO:
+        raise ValueError(f"Tipo de evento no válido: {tipo_limpio}")
+    fecha_iso = fecha.strip() if fecha and fecha_valida(fecha.strip()) else date.today().isoformat()
+    ahora_iso = datetime.now(timezone.utc).isoformat()
+    nota_limpia = _texto(nota)
+    with conexion:
+        cursor = conexion.execute(
+            "INSERT INTO candidatura_eventos (candidatura_id, tipo, estado_anterior,"
+            " estado_nuevo, nota, fecha, creado_en)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (candidatura_id, tipo_limpio, None, None, nota_limpia, fecha_iso, ahora_iso),
+        )
+        conexion.execute(
+            "UPDATE candidaturas SET actualizada_en = ? WHERE id = ?",
+            (fecha_iso, candidatura_id),
+        )
+        evento_id = int(cursor.lastrowid)
+    return EventoCandidatura(
+        id=evento_id,
+        candidatura_id=candidatura_id,
+        tipo=tipo_limpio,
+        estado_anterior=None,
+        estado_nuevo=None,
+        nota=nota_limpia,
+        fecha=fecha_iso,
+        creado_en=ahora_iso,
+    )
+
+
+def leer_eventos(
+    conexion: sqlite3.Connection, candidatura_id: int
+) -> list[EventoCandidatura]:
+    """Devuelve el historial de una candidatura, del más reciente al más antiguo."""
+    filas = conexion.execute(
+        "SELECT id, candidatura_id, tipo, estado_anterior, estado_nuevo, nota, fecha, creado_en"
+        " FROM candidatura_eventos"
+        " WHERE candidatura_id = ?"
+        " ORDER BY fecha DESC, id DESC",
+        (candidatura_id,),
+    ).fetchall()
+    return [
+        EventoCandidatura(
+            id=int(f["id"]),
+            candidatura_id=int(f["candidatura_id"]),
+            tipo=str(f["tipo"]),
+            estado_anterior=f["estado_anterior"],
+            estado_nuevo=f["estado_nuevo"],
+            nota=f["nota"],
+            fecha=str(f["fecha"]),
+            creado_en=str(f["creado_en"]),
+        )
+        for f in filas
+    ]
+
+
+def agrupar_por_estado(
+    filas: Sequence[CandidaturaDetalle],
+) -> list[tuple[str, list[CandidaturaDetalle]]]:
+    """Agrupa candidaturas por columna Kanban en el orden canónico."""
+    return [(estado, [f for f in filas if f.estado == estado]) for estado in ESTADOS]
+
+
+def candidaturas_sin_respuesta(
+    filas: Sequence[CandidaturaDetalle],
+    *,
+    dias_min: int = DIAS_SIN_RESPUESTA_AVISO,
+    hoy: date | None = None,
+) -> list[tuple[CandidaturaDetalle, int]]:
+    """Devuelve `(candidatura, dias)` de procesos enviados sin movimiento >= `dias_min`."""
+    alertas: list[tuple[CandidaturaDetalle, int]] = []
+    for fila in filas:
+        dias = fila.dias_sin_movimiento(hoy)
+        if dias is not None and dias >= dias_min:
+            alertas.append((fila, dias))
+    return sorted(alertas, key=lambda par: (-par[1], par[0].id))
+
+
+def calcular_embudo(filas: Sequence[CandidaturaDetalle]) -> MetricasEmbudo:
+    """Calcula métricas de conversión sobre el conjunto de candidaturas."""
+    total = len(filas)
+    enviadas = sum(
+        1 for f in filas if f.estado in ("Enviada", "Entrevista", "Oferta", "Descartada", "Sin respuesta")
+    )
+    respuestas = sum(1 for f in filas if f.estado in ("Entrevista", "Oferta", "Descartada"))
+    entrevistas = sum(1 for f in filas if f.estado in ("Entrevista", "Oferta"))
+    ofertas = sum(1 for f in filas if f.estado == "Oferta")
+    pct = lambda num, den: round((num / den) * 100, 1) if den else 0.0
+    return MetricasEmbudo(
+        total=total,
+        enviadas=enviadas,
+        respuestas=respuestas,
+        entrevistas=entrevistas,
+        ofertas=ofertas,
+        pct_respuesta=pct(respuestas, enviadas),
+        pct_entrevista=pct(entrevistas, enviadas),
+        pct_oferta=pct(ofertas, enviadas),
+    )
+
+
+def construir_preparacion(
+    conexion: sqlite3.Connection, candidatura_id: int
+) -> PreparacionCandidatura | None:
+    """Arma la hoja de preparación de entrevista/candidatura (0 coste LLM)."""
+    candidatura = leer_candidatura(conexion, candidatura_id)
+    if candidatura is None:
+        return None
+
+    fila_emp = conexion.execute(
+        "SELECT web, sector FROM empresas WHERE id = ?", (candidatura.empresa_id,)
+    ).fetchone()
+    fila_ev = conexion.execute(
+        "SELECT ficha_json, nota_encaje, cobertura, banda"
+        " FROM evaluaciones WHERE empresa_id = ?"
+        " ORDER BY fecha_consulta DESC, id DESC LIMIT 1",
+        (candidatura.empresa_id,),
+    ).fetchone()
+
+    citas_clave: list[dict[str, str]] = []
+    datos_a_verificar: list[str] = []
+    notas_empresa: list[str] = []
+    justificacion: str | None = None
+    if fila_ev and fila_ev["ficha_json"]:
+        try:
+            ficha = json.loads(fila_ev["ficha_json"])
+        except ValueError:
+            ficha = {}
+        if isinstance(ficha, dict):
+            justificacion = ficha.get("justificacion_nota") or None
+            for item in ficha.get("datos_a_verificar_a_mano") or []:
+                if isinstance(item, str) and item.strip():
+                    datos_a_verificar.append(item.strip())
+            for item in ficha.get("notas") or []:
+                if isinstance(item, str) and item.strip():
+                    notas_empresa.append(item.strip())
+            datos_ficha = ficha.get("datos") or {}
+            if isinstance(datos_ficha, dict):
+                for campo, contenido in datos_ficha.items():
+                    if not isinstance(contenido, dict):
+                        continue
+                    if contenido.get("tipo") == "no_verificado":
+                        continue
+                    fuentes = contenido.get("fuentes") or []
+                    if fuentes and isinstance(fuentes[0], dict):
+                        citas_clave.append(
+                            {
+                                "campo": str(campo),
+                                "valor": str(contenido.get("valor") or ""),
+                                "cita": str(fuentes[0].get("cita") or ""),
+                                "url": str(fuentes[0].get("url") or ""),
+                            }
+                        )
+
+    match_cv: MatchCV | None = None
+    kw_tengo: list[str] = []
+    kw_falta: list[str] = []
+    if candidatura.oferta_id is not None:
+        por_oferta = keywords_de_ofertas(conexion, [candidatura.oferta_id])
+        kws = por_oferta.get(candidatura.oferta_id, ())
+        match_cv = resumen_match_cv(kws)
+        kw_tengo = [k.keyword for k in kws if k.estado_cv == "tengo"]
+        kw_falta = [k.keyword for k in kws if k.estado_cv != "tengo"]
+
+    return PreparacionCandidatura(
+        candidatura=candidatura,
+        empresa_web=fila_emp["web"] if fila_emp else None,
+        sector=fila_emp["sector"] if fila_emp else None,
+        nota_encaje=fila_ev["nota_encaje"] if fila_ev else None,
+        cobertura=fila_ev["cobertura"] if fila_ev else None,
+        banda=fila_ev["banda"] if fila_ev else None,
+        justificacion=justificacion,
+        citas_clave=tuple(citas_clave),
+        datos_a_verificar=tuple(datos_a_verificar),
+        notas_empresa=tuple(notas_empresa),
+        match_cv=match_cv,
+        keywords_tengo=tuple(kw_tengo),
+        keywords_falta=tuple(kw_falta),
+        eventos=tuple(leer_eventos(conexion, candidatura_id)),
+    )
+
+
+def _escapar_ics(texto: str) -> str:
+    """Escapa caracteres especiales según RFC 5545."""
+    return (
+        texto.replace("\\", "\\\\")
+        .replace(";", "\\;")
+        .replace(",", "\\,")
+        .replace("\r\n", "\\n")
+        .replace("\n", "\\n")
+    )
+
+
+def generar_ics(conexion: sqlite3.Connection, *, hoy: date | None = None) -> str:
+    """Exporta próximos pasos de candidaturas y fechas límite de ofertas activas a `.ics`."""
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    lineas = [
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "PRODID:-//OpusAuspex//Candidaturas//ES",
+        "CALSCALE:GREGORIAN",
+        "X-WR-CALNAME:OpusAuspex Seguimiento",
+    ]
+    for cand in leer_candidaturas(conexion, incluir_archivadas=False):
+        if cand.fecha_proximo_paso and fecha_valida(cand.fecha_proximo_paso):
+            fecha_ics = cand.fecha_proximo_paso.replace("-", "")
+            resumen_ev = f"{cand.empresa}: {cand.proximo_paso or cand.estado}"
+            desc = f"Estado: {cand.estado}"
+            if cand.oferta_titulo:
+                desc += f" | Oferta: {cand.oferta_titulo}"
+            if cand.contacto:
+                desc += f" | Contacto: {cand.contacto}"
+            lineas.extend(
+                [
+                    "BEGIN:VEVENT",
+                    f"UID:opus-auspex-cand-{cand.id}@local",
+                    f"DTSTAMP:{stamp}",
+                    f"DTSTART;VALUE=DATE:{fecha_ics}",
+                    f"SUMMARY:{_escapar_ics(resumen_ev)}",
+                    f"DESCRIPTION:{_escapar_ics(desc)}",
+                    "END:VEVENT",
+                ]
+            )
+
+    hoy_iso = (hoy or date.today()).isoformat()
+    ofertas_limite = conexion.execute(
+        """
+        SELECT o.id, o.titulo, o.fecha_limite, o.url, e.nombre AS empresa
+        FROM ofertas AS o
+        JOIN empresas AS e ON e.id = o.empresa_id
+        WHERE o.estado = 'Activa'
+          AND COALESCE(o.archivada, 0) = 0
+          AND o.fecha_limite IS NOT NULL
+          AND o.fecha_limite >= ?
+          AND o.tipo_titulo IN ('Válido', 'Relacionado')
+        ORDER BY o.fecha_limite ASC
+        """,
+        (hoy_iso,),
+    ).fetchall()
+    for oferta in ofertas_limite:
+        fl = str(oferta["fecha_limite"])[:10]
+        if not fecha_valida(fl):
+            continue
+        fecha_ics = fl.replace("-", "")
+        lineas.extend(
+            [
+                "BEGIN:VEVENT",
+                f"UID:opus-auspex-oferta-{oferta['id']}@local",
+                f"DTSTAMP:{stamp}",
+                f"DTSTART;VALUE=DATE:{fecha_ics}",
+                f"SUMMARY:{_escapar_ics('Plazo: ' + str(oferta['empresa']) + ' - ' + str(oferta['titulo']))}",
+                f"DESCRIPTION:{_escapar_ics(str(oferta['url'] or ''))}",
+                "END:VEVENT",
+            ]
+        )
+
+    lineas.append("END:VCALENDAR")
+    return "\r\n".join(lineas) + "\r\n"
 
 
 def _valores_con_lo_enviado(

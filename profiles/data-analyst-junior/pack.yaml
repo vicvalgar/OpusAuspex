@@ -1,0 +1,42 @@
+id: data-analyst-junior
+nombre: "Data Analyst / BI Junior"
+descripcion: "Prácticas y puestos junior de análisis de datos y Business Intelligence."
+puesto:
+  validos:
+    - "Data Analyst"
+    - "Analista de Datos"
+    - "BI Analyst"
+    - "Analista BI"
+    - "Power BI Developer"
+    - "Junior Data Analyst"
+    - "Analytics Intern"
+    - "Becario de Datos"
+  relacionados_menos_peso:
+    - "Business Analyst"
+    - "Data Engineer"
+    - "Data Scientist"
+    - "Reporting Analyst"
+    - "Analista Funcional"
+  descartar: ["data entry", "grabación de datos", "comercial", "soporte"]
+  senales_datos: [data, datos, analytics, analista, bi, "business intelligence", sql, "power bi", python, etl, dashboard, reporting, kpi]
+  marcadores_practicas: [practicas, becario, becaria, beca, junior, intern, internship, trainee, graduate, "entry level"]
+  seniority_no_junior: [senior, lead, principal, "head of", manager, director]
+keywords:
+  - id: lenguajes
+    nombre: "Lenguajes y consulta"
+    items:
+      - {nombre: SQL, alias: [SQL]}
+      - {nombre: Python, alias: [Python]}
+      - {nombre: DAX, alias: [DAX]}
+  - id: bi
+    nombre: "BI y visualización"
+    items:
+      - {nombre: Power BI, alias: ["Power BI", PowerBI, PBI]}
+      - {nombre: Tableau, alias: [Tableau]}
+      - {nombre: Excel, alias: [Excel, "MS Excel"]}
+  - id: cloud
+    nombre: "Cloud y datos"
+    items:
+      - {nombre: dbt, alias: [dbt, "dbt Core"]}
+      - {nombre: Azure, alias: [Azure]}
+      - {nombre: BigQuery, alias: [BigQuery]}

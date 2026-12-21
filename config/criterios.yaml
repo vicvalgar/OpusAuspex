@@ -242,6 +242,8 @@ filtros:
 
 verificacion:
   oferta_posible_caducada_dias: 60
+  archivar_ofertas_dias: 14
+  archivar_candidaturas_dias: 30
   reverificar_favoritas_cada_dias: 21
   reverificar_nota_minima: 6.5
   bloqueo_huerfano_minutos: 180

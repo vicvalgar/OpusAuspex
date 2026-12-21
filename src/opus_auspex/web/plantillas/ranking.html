@@ -100,6 +100,7 @@
       <a class="chip-filtro{% if filtros.nivel == 'practicas' %} activo{% endif %}" href="/?nivel=practicas">Prácticas / beca</a>
       <a class="chip-filtro{% if filtros.modalidad == 'Remoto' %} activo{% endif %}" href="/?modalidad=Remoto">Remoto</a>
       <a class="chip-filtro{% if filtros.solo_activas %} activo{% endif %}" href="/?solo_activas=1">Con oferta activa</a>
+      <a class="chip-filtro{% if filtros.recientes %} activo{% endif %}" href="/?recientes=1">Últimos 14 días</a>
     </div>
 
     {% set total_filtros_panel = filtros.avanzados_activos + (1 if filtros.banda else 0) + (1 if filtros.nivel else 0) %}
@@ -180,6 +181,11 @@
           <input id="filtro-solo-activas" type="checkbox" name="solo_activas" value="1"{% if filtros.solo_activas %} checked{% endif %}>
           Solo con oferta activa
         </label>
+
+        <label class="casilla" for="filtro-recientes">
+          <input id="filtro-recientes" type="checkbox" name="recientes" value="1"{% if filtros.recientes %} checked{% endif %}>
+          Solo ofertas de los últimos 14 días
+        </label>
       </div>
     </details>
   </form>
@@ -231,6 +237,7 @@
                   {% if fila.oferta_titulo %}
                   <a href="{{ fila.oferta_url }}" target="_blank" rel="noopener noreferrer">{{ fila.oferta_titulo }}</a>
                   {% if fila.nivel_texto %}<span class="etiqueta">{{ fila.nivel_texto }}</span>{% endif %}
+                  {% if fila.match_cv %}<span class="etiqueta etiqueta-cv etiqueta-cv-{{ fila.match_cv.nivel }}" title="{{ fila.match_cv.tooltip }}">{{ fila.match_cv.etiqueta }}</span>{% endif %}
                   {% if fila.oferta_publicada_por_agencia %}<span class="etiqueta etiqueta-agencia">{{ fila.agencia_texto }}</span>{% endif %}
                   {% if fila.oferta_estado or fila.num_ofertas_activas > 1 %}
                   <span class="secundario">

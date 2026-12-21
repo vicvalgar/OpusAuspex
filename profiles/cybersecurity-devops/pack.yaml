@@ -1,0 +1,36 @@
+id: cybersecurity-devops
+nombre: "Cybersecurity / DevOps / Cloud"
+descripcion: "Roles de seguridad informática, DevOps, SRE e infraestructura cloud."
+puesto:
+  validos:
+    - "DevOps Engineer"
+    - "Cloud Engineer"
+    - "SRE"
+    - "Site Reliability Engineer"
+    - "Cybersecurity Analyst"
+    - "SOC Analyst"
+    - "Security Engineer"
+  relacionados_menos_peso:
+    - "System Administrator"
+    - "Platform Engineer"
+    - "Network Engineer"
+    - "Pentester"
+  descartar: ["comercial", "helpdesk", "tecnico de microinformatica"]
+  senales_datos: [devops, sre, cloud, terraform, kubernetes, aws, azure, gcp, security, soc, siem, pentest, linux]
+  marcadores_practicas: [practicas, becario, junior, intern, internship, trainee, graduate, "entry level"]
+  seniority_no_junior: [staff, principal, "head of", ciso, director]
+keywords:
+  - id: cloud_iac
+    nombre: "Cloud e IaC"
+    items:
+      - {nombre: AWS, alias: [AWS]}
+      - {nombre: Azure, alias: [Azure]}
+      - {nombre: Terraform, alias: [Terraform, OpenTofu]}
+      - {nombre: Kubernetes, alias: [Kubernetes, K8s]}
+      - {nombre: Linux, alias: [Linux, Bash]}
+  - id: seguridad
+    nombre: "Seguridad"
+    items:
+      - {nombre: SIEM, alias: [SIEM, Splunk, Wazuh]}
+      - {nombre: Docker, alias: [Docker]}
+      - {nombre: CI/CD, alias: ["CI/CD", GitLab, "GitHub Actions"]}

@@ -95,6 +95,7 @@ from opus_auspex.config import (
     Politica,
     Precios,
     cargar_fuentes,
+    sin_acentos,
 )
 from opus_auspex.tools.cache import ahora_utc, marca
 from opus_auspex.tools.fuentes import buscar_en_fuente
@@ -132,6 +133,35 @@ ESTADO_ACTIVA = "Activa"
 ESTADO_CADUCADA = "Caducada"
 ESTADO_POSIBLE_CADUCADA = "Posible caducada"
 ESTADO_SIN_OFERTA = "Sin oferta pública"
+
+#: Frases inequívocas (normalizadas sin tildes ni puntuación) que indican que
+#: una oferta con HTTP 200 ya está cerrada o cubierta («este puesto ya está ocupado»).
+MARCADORES_OFERTA_CERRADA: tuple[str, ...] = (
+    "ya no se aceptan solicitudes",
+    "no se aceptan mas solicitudes",
+    "esta oferta ya ha sido cerrada",
+    "esta oferta ha finalizado",
+    "esta oferta ha caducado",
+    "oferta de empleo cerrada",
+    "oferta cerrada",
+    "puesto cubierto",
+    "puesto ocupado",
+    "puesto ya esta ocupado",
+    "puesto ya ha sido cubierto",
+    "vacante cubierta",
+    "proceso de seleccion finalizado",
+    "proceso de seleccion cerrado",
+    "anuncio finalizado",
+    "no longer accepting applications",
+    "this job is no longer available",
+    "job is no longer available",
+    "this position has been filled",
+    "position has been filled",
+    "applications are closed",
+    "this job has expired",
+    "job posting has closed",
+    "this role is no longer open",
+)
 
 #: Estados HTTP que prueban que la oferta ya no existe. `410 Gone` es lo que
 #: devuelve un portal cuando retira el anuncio; `404` es lo habitual.
@@ -247,8 +277,10 @@ def comprobar_vida_ofertas(
     esperar: Callable[[float], None] = time.sleep,
     ahora: Callable[[], datetime] = ahora_utc,
     escribir: bool = True,
+    incluir_activas_recientes: bool = False,
+    dias_recientes: int = 14,
 ) -> InformeVida:
-    """Comprueba si siguen vivas las ofertas de las empresas favoritas.
+    """Comprueba si siguen vivas las ofertas de las favoritas (o las recientes activas).
 
     **No hay cliente del modelo en esta función y no puede haberlo**: la
     comprobación es determinista y gratis. `leer` se puede sustituir para probar
@@ -266,6 +298,12 @@ def comprobar_vida_ofertas(
     momento = ahora()
     limitador = limitador_desde_politica(politica, esperar=esperar)
 
+    filas = (
+        _ofertas_activas_recientes(conexion, dias=dias_recientes, hoy=momento.date())
+        if incluir_activas_recientes
+        else _ofertas_de_favoritas(conexion)
+    )
+
     resultados = tuple(
         _comprobar_oferta(
             fila,
@@ -276,7 +314,7 @@ def comprobar_vida_ofertas(
             esperar=esperar,
             ahora=ahora,
         )
-        for fila in _ofertas_de_favoritas(conexion)
+        for fila in filas
     )
 
     if escribir:
@@ -296,6 +334,30 @@ def _ofertas_de_favoritas(conexion: sqlite3.Connection) -> list[sqlite3.Row]:
             " FROM ofertas AS o JOIN empresas AS e ON e.id = o.empresa_id"
             " WHERE e.favorita = 1 AND e.descartada = 0"
             " ORDER BY e.nombre, o.id"
+        )
+    )
+
+
+def _ofertas_activas_recientes(
+    conexion: sqlite3.Connection, *, dias: int, hoy: date
+) -> list[sqlite3.Row]:
+    """Ofertas no archivadas recientes (`<= dias`) con estado activo o dudoso."""
+    from datetime import timedelta
+
+    corte = (hoy - timedelta(days=dias)).isoformat()
+    return list(
+        conexion.execute(
+            "SELECT o.id, o.url, o.titulo, o.estado, e.nombre AS empresa, e.web"
+            " FROM ofertas AS o JOIN empresas AS e ON e.id = o.empresa_id"
+            " WHERE o.archivada = 0"
+            "   AND e.descartada = 0"
+            "   AND o.estado IN ('Activa', 'Posible caducada')"
+            "   AND COALESCE("
+            "         NULLIF(substr(TRIM(o.fecha_publicacion), 1, 10), ''),"
+            "         substr(TRIM(o.visto_primera_vez), 1, 10)"
+            "       ) >= ?"
+            " ORDER BY e.nombre, o.id",
+            (corte,),
         )
     )
 
@@ -352,6 +414,11 @@ def _comprobar_oferta(
     except DescargaFallida as exc:
         return _resultado_de_fallo(resultado, str(exc))
 
+    if _texto_indica_cerrada(lectura.texto):
+        return resultado(
+            ESTADO_CADUCADA,
+            "la página indica que la oferta está cerrada o el puesto ya está ocupado",
+        )
     if _titulo_en_texto(titulo, lectura.texto):
         return resultado(
             ESTADO_ACTIVA, "la URL responde y el título sigue en la página"
@@ -386,6 +453,14 @@ def _estado_http(mensaje: str) -> int | None:
     """Estado HTTP que `leer_url` cuenta en el mensaje de `DescargaFallida`."""
     encontrado = PATRON_ESTADO_HTTP.search(mensaje)
     return int(encontrado.group(1)) if encontrado else None
+
+
+def _texto_indica_cerrada(texto: str) -> bool:
+    """¿El texto extraído dice explícitamente que la vacante ya está cerrada u ocupada?"""
+    texto_norm = sin_acentos(normalizar(texto))
+    if not texto_norm:
+        return False
+    return any(marcador in texto_norm for marcador in MARCADORES_OFERTA_CERRADA)
 
 
 def _titulo_en_texto(titulo: str, texto: str) -> bool:
@@ -430,6 +505,11 @@ def _guardar_estados(
             if resultado.visto:
                 conexion.execute(
                     "UPDATE ofertas SET estado = ?, visto_ultima_vez = ? WHERE id = ?",
+                    (resultado.estado_nuevo, visto, resultado.oferta_id),
+                )
+            elif resultado.estado_nuevo == ESTADO_CADUCADA:
+                conexion.execute(
+                    "UPDATE ofertas SET estado = ?, archivada = 1, archivada_en = ? WHERE id = ?",
                     (resultado.estado_nuevo, visto, resultado.oferta_id),
                 )
             else:

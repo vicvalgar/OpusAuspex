@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Preparar {{ prep.candidatura.empresa }} · OpusAuspex</title>
+  <link rel="stylesheet" href="/estatico/estilos.css">
+</head>
+<body>
+  {% set pagina_activa = "candidaturas" %}
+  {% include "_nav.html" %}
+
+  <header class="cabecera">
+    <p class="volver">
+      <a class="enlace" href="/candidaturas">Candidaturas</a> ·
+      <a class="enlace" href="/candidaturas/{{ prep.candidatura.id }}">Editar</a> ·
+      <a class="enlace" href="/empresa/{{ prep.candidatura.empresa_id }}">Ficha de empresa</a>
+    </p>
+    <h1>Preparar: {{ prep.candidatura.empresa }}</h1>
+    <p class="frase">
+      {% if prep.candidatura.oferta_titulo %}{{ prep.candidatura.oferta_titulo }} · {% endif %}
+      Estado: {{ prep.candidatura.estado }}
+      {% if prep.banda %} · Banda: {{ prep.banda }}{% endif %}
+      {% if prep.nota_encaje is not none %} · Nota: {{ "%.2f"|format(prep.nota_encaje)|replace(".", ",") }}/10{% endif %}
+      {% if prep.cobertura is not none %} ({{ (prep.cobertura * 100)|round|int }} % cobertura){% endif %}
+    </p>
+    <p class="meta">
+      Hoja generada en local con datos verificados (0 coste LLM).
+      {% if prep.candidatura.cv_usado %} · CV: <strong>{{ prep.candidatura.cv_usado }}</strong>{% endif %}
+      {% if prep.candidatura.canal %} · Canal: {{ prep.candidatura.canal }}{% endif %}
+      {% if prep.candidatura.enlace_portal %} · <a class="enlace" href="{{ prep.candidatura.enlace_portal }}" target="_blank" rel="noopener noreferrer">Portal del candidato</a>{% endif %}
+    </p>
+  </header>
+
+  <main class="contenedor-ancho prep-grid">
+    <section class="panel prep-seccion">
+      <h2>Semáforo de keywords vs tu CV</h2>
+      {% if prep.match_cv %}
+      <p class="frase">
+        <span class="etiqueta etiqueta-cv-{{ prep.match_cv.nivel }}">{{ prep.match_cv.etiqueta }}</span>
+      </p>
+      <div class="prep-kw-cols">
+        <div>
+          <h3>A destacar (en tu CV)</h3>
+          {% if prep.keywords_tengo %}
+          <div class="kw-chips">
+            {% for kw in prep.keywords_tengo %}
+            <span class="etiqueta estado-ok">{{ kw }}</span>
+            {% endfor %}
+          </div>
+          {% else %}
+          <p class="secundario">Sin coincidencias directas detectadas.</p>
+          {% endif %}
+        </div>
+        <div>
+          <h3>A preparar (gaps)</h3>
+          {% if prep.keywords_falta %}
+          <div class="kw-chips">
+            {% for kw in prep.keywords_falta %}
+            <span class="etiqueta estado-tope">{{ kw }}</span>
+            {% endfor %}
+          </div>
+          {% else %}
+          <p class="secundario">Cubres todas las skills detectadas.</p>
+          {% endif %}
+        </div>
+      </div>
+      {% else %}
+      <p class="secundario">No hay oferta vinculada con keywords extraídas.</p>
+      {% endif %}
+    </section>
+
+    <section class="panel prep-seccion">
+      <h2>Datos verificados y citas literales</h2>
+      {% if prep.justificacion %}
+      <p class="frase">{{ prep.justificacion }}</p>
+      {% endif %}
+      {% if prep.citas_clave %}
+      <ul class="lista">
+        {% for item in prep.citas_clave %}
+        <li>
+          <strong>{{ item.campo }}:</strong> {{ item.valor }}<br>
+          <span class="secundario">«{{ item.cita }}»</span>
+          {% if item.url %}
+          <a class="enlace" href="{{ item.url }}" target="_blank" rel="noopener noreferrer">Fuente</a>
+          {% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="secundario">Aún no hay evaluación verificada para esta empresa.</p>
+      {% endif %}
+    </section>
+
+    <section class="panel prep-seccion">
+      <h2>Preguntas sugeridas para la entrevista</h2>
+      {% if prep.datos_a_verificar or prep.notas_empresa %}
+      <ul class="lista">
+        {% for item in prep.datos_a_verificar %}
+        <li>Confirmar: {{ item }}</li>
+        {% endfor %}
+        {% for nota in prep.notas_empresa %}
+        <li>Revisar aviso: {{ nota }}</li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <ul class="lista">
+        <li>¿Cómo está estructurado el equipo de trabajo y el stack diario?</li>
+        <li>¿Qué criterios definen el éxito durante los primeros 3 meses?</li>
+        <li>¿Cómo es la modalidad real y las posibilidades de continuidad?</li>
+      </ul>
+      {% endif %}
+    </section>
+
+    <section class="panel prep-seccion">
+      <h2>Timeline de la candidatura</h2>
+      {% if prep.eventos %}
+      <ul class="timeline-lista">
+        {% for ev in prep.eventos %}
+        <li>
+          <span class="timeline-fecha">{{ ev.fecha }}</span>
+          <strong>{{ ev.etiqueta }}</strong>
+          {% if ev.nota %}<span class="secundario">· {{ ev.nota }}</span>{% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="secundario">Sin eventos registrados todavía.</p>
+      {% endif %}
+    </section>
+  </main>
+</body>
+</html>

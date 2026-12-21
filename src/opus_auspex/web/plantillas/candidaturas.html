@@ -17,10 +17,46 @@
     <p class="meta">
       <a class="enlace" href="/candidaturas/nueva">Nueva candidatura</a>
       <a class="enlace" href="/informe">Ver el informe semanal</a>
+      <a class="enlace" href="/candidaturas/calendario.ics">Exportar calendario (.ics)</a>
+      {% if vista == "kanban" %}
+      <a class="enlace" href="/candidaturas{% if incluir_archivadas %}?archivadas=1{% endif %}">Vista tabla</a>
+      {% else %}
+      <a class="enlace" href="/candidaturas?vista=kanban{% if incluir_archivadas %}&archivadas=1{% endif %}">Vista Kanban</a>
+      {% endif %}
+      {% if incluir_archivadas %}
+      <a class="enlace" href="/candidaturas{% if vista == 'kanban' %}?vista=kanban{% endif %}">Ocultar archivadas</a>
+      {% elif archivadas_count %}
+      <a class="enlace" href="/candidaturas?archivadas=1{% if vista == 'kanban' %}&vista=kanban{% endif %}">Ver archivadas ({{ archivadas_count }})</a>
+      {% endif %}
     </p>
   </header>
 
   <main class="contenedor-ancho">
+    {% if embudo and embudo.total %}
+    <section class="embudo-barra" aria-label="Métricas del embudo">
+      <div class="embudo-item"><strong>{{ embudo.total }}</strong><span>Total</span></div>
+      <div class="embudo-item"><strong>{{ embudo.enviadas }}</strong><span>Enviadas</span></div>
+      <div class="embudo-item"><strong>{{ embudo.respuestas }}</strong><span>Respuestas ({{ "%.0f"|format(embudo.pct_respuesta) }} %)</span></div>
+      <div class="embudo-item"><strong>{{ embudo.entrevistas }}</strong><span>Entrevistas ({{ "%.0f"|format(embudo.pct_entrevista) }} %)</span></div>
+      <div class="embudo-item"><strong>{{ embudo.ofertas }}</strong><span>Ofertas ({{ "%.0f"|format(embudo.pct_oferta) }} %)</span></div>
+    </section>
+    {% endif %}
+
+    {% if sin_respuesta %}
+    <section class="aviso" aria-labelledby="titulo-silencio">
+      <h2 id="titulo-silencio">Seguimiento sugerido (sin movimiento)</h2>
+      <ul class="lista">
+        {% for cand, dias in sin_respuesta %}
+        <li>
+          <a class="enlace" href="/candidaturas/{{ cand.id }}">{{ cand.empresa }}</a>
+          <span class="secundario">{{ cand.estado }} · {{ dias }} días sin movimiento.</span>
+          <a class="enlace" href="/candidaturas/{{ cand.id }}/preparar">Preparar follow-up</a>
+        </li>
+        {% endfor %}
+      </ul>
+    </section>
+    {% endif %}
+
     {% if vencidos %}
     <section id="aviso-vencidos" class="aviso" aria-labelledby="titulo-vencidos">
       <h2 id="titulo-vencidos">Próximos pasos vencidos</h2>
@@ -37,7 +73,51 @@
     <section id="candidaturas" class="panel" aria-labelledby="titulo-candidaturas">
       <h2 id="titulo-candidaturas" class="visualmente-oculto">Candidaturas registradas</h2>
 
-      {% if candidaturas %}
+      {% if candidaturas and vista == "kanban" %}
+      <div class="kanban-tablero">
+        {% for estado, items in columnas_kanban %}
+        <section class="kanban-columna" aria-label="{{ estado }}">
+          <h3 class="kanban-cabecera">{{ estado }} <span class="secundario">({{ items|length }})</span></h3>
+          {% for candidatura in items %}
+          <article class="kanban-tarjeta">
+            <div class="kanban-titulo">
+              <a href="/empresa/{{ candidatura.empresa_id }}">{{ candidatura.empresa }}</a>
+            </div>
+            {% if candidatura.oferta_titulo %}
+            <div class="secundario">{{ candidatura.oferta_titulo }}</div>
+            {% else %}
+            <div class="secundario">Candidatura espontánea</div>
+            {% endif %}
+            {% if candidatura.canal or candidatura.cv_usado %}
+            <div class="kanban-meta">
+              {% if candidatura.canal %}<span class="etiqueta">{{ candidatura.canal }}</span>{% endif %}
+              {% if candidatura.cv_usado %}<span class="etiqueta">{{ candidatura.cv_usado }}</span>{% endif %}
+            </div>
+            {% endif %}
+            {% if candidatura.fecha_proximo_paso %}
+            <div class="secundario">Próximo: {{ candidatura.fecha_proximo_paso }}</div>
+            {% endif %}
+            <div class="kanban-acciones">
+              <a class="enlace" href="/candidaturas/{{ candidatura.id }}">Editar</a>
+              <a class="enlace" href="/candidaturas/{{ candidatura.id }}/preparar">Preparar</a>
+            </div>
+            <form class="kanban-estado-form" method="post" action="/candidaturas/{{ candidatura.id }}">
+              <input type="hidden" name="volver" value="/candidaturas?vista=kanban{% if incluir_archivadas %}&archivadas=1{% endif %}">
+              <select name="estado" aria-label="Mover {{ candidatura.empresa }}">
+                {% for est in estados %}
+                <option value="{{ est }}"{% if est == candidatura.estado %} selected{% endif %}>{{ est }}</option>
+                {% endfor %}
+              </select>
+              <button class="boton boton-pequeno" type="submit">Mover</button>
+            </form>
+          </article>
+          {% else %}
+          <p class="secundario kanban-vacio">Sin candidaturas</p>
+          {% endfor %}
+        </section>
+        {% endfor %}
+      </div>
+      {% elif candidaturas %}
       <div class="tabla-envoltura">
         <table class="tabla tabla-candidaturas">
           <caption class="visualmente-oculto">
@@ -54,6 +134,7 @@
               <th scope="col">Notas</th>
               <th scope="col">Cambiar estado</th>
               <th scope="col">Editar</th>
+              <th scope="col">Archivo</th>
             </tr>
           </thead>
           <tbody>
@@ -68,6 +149,8 @@
                 {% else %}
                 <span class="secundario">Sin oferta: candidatura espontánea</span>
                 {% endif %}
+                {% if candidatura.canal %}<span class="etiqueta">{{ candidatura.canal }}</span>{% endif %}
+                {% if candidatura.cv_usado %}<span class="secundario">CV: {{ candidatura.cv_usado }}</span>{% endif %}
               </td>
               <td><span class="etiqueta">{{ candidatura.estado }}</span></td>
               <td>
@@ -95,7 +178,21 @@
                   <button class="boton boton-pequeno" type="submit">Guardar estado</button>
                 </form>
               </td>
-              <td><a class="enlace" href="/candidaturas/{{ candidatura.id }}">Editar</a></td>
+              <td>
+                <a class="enlace" href="/candidaturas/{{ candidatura.id }}">Editar</a><br>
+                <a class="enlace" href="/candidaturas/{{ candidatura.id }}/preparar">Preparar</a>
+              </td>
+              <td>
+                <form method="post" action="/candidaturas/{{ candidatura.id }}/archivar">
+                  <input type="hidden" name="volver" value="{{ '/candidaturas?archivadas=1' if incluir_archivadas else '/candidaturas' }}">
+                  {% if candidatura.archivada %}
+                  <input type="hidden" name="accion" value="restaurar">
+                  <button class="boton boton-pequeno boton-secundario" type="submit">Restaurar</button>
+                  {% else %}
+                  <button class="boton boton-pequeno boton-secundario" type="submit">Archivar</button>
+                  {% endif %}
+                </form>
+              </td>
             </tr>
             {% endfor %}
           </tbody>

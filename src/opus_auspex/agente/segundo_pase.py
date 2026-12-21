@@ -70,6 +70,7 @@ __all__ = [
     "aplicar_a_ficha",
     "cliente_verificador",
     "construir_contexto",
+    "debe_ejecutar_segundo_pase",
     "segundo_pase",
 ]
 
@@ -142,6 +143,51 @@ def cliente_verificador(variables: Mapping[str, str] | None = None) -> ClienteMo
     return cliente
 
 
+def debe_ejecutar_segundo_pase(
+    ficha: Mapping[str, Any],
+    *,
+    cobertura_provisional: float | None = None,
+    nota_provisional: float | None = None,
+    umbral_nota: float = 6.5,
+    umbral_cobertura: float = 0.30,
+) -> tuple[bool, str]:
+    """Decide de forma determinista si merece la pena pagar el segundo pase.
+
+    Ejecuta siempre el verificador si hay exclusión, alertas en `notas`, o
+    evidencia en `reputacion_y_conflictos`. Si no hay ninguna señal de riesgo y
+    la cobertura es muy baja (< `umbral_cobertura`) con nota por debajo de
+    `umbral_nota`, lo omite para ahorrar coste del modelo fuerte.
+    """
+    if ficha.get("excluida") is True:
+        return True, "empresa marcada como excluida"
+
+    notas = ficha.get("notas")
+    if isinstance(notas, list):
+        for nota in notas:
+            if isinstance(nota, str) and any(
+                clave in nota.lower()
+                for clave in ("alerta", "sospechoso", "contradic", "ere", "sancion", "sanción", "judicial")
+            ):
+                return True, "hay alertas o contradicciones en notas"
+
+    subnotas = ficha.get("subnotas")
+    if isinstance(subnotas, Mapping):
+        rep = subnotas.get(CRITERIO_REPUTACION)
+        if isinstance(rep, Mapping) and not rep.get("no_verificado"):
+            return True, "reputacion_y_conflictos tiene evidencia verificada"
+
+    if nota_provisional is not None and nota_provisional >= umbral_nota:
+        return True, f"nota provisional >= {umbral_nota}"
+
+    if cobertura_provisional is not None and cobertura_provisional < umbral_cobertura:
+        return (
+            False,
+            f"segundo pase omitido: cobertura baja ({cobertura_provisional:.2f} < {umbral_cobertura:.2f}) sin alertas ni evidencia de reputación",
+        )
+
+    return True, "comprobación estándar"
+
+
 def segundo_pase(
     ficha: Mapping[str, Any],
     *,
@@ -152,14 +198,30 @@ def segundo_pase(
     textos_por_url: Mapping[str, str] | None = None,
     empresa_id: int | None = None,
     ahora: Callable[[], datetime] | None = None,
+    condicional: bool = False,
+    cobertura_provisional: float | None = None,
+    nota_provisional: float | None = None,
 ) -> ResultadoSegundoPase:
     """Pide al modelo de verificación las correcciones de reputación y exclusión.
 
     Nunca lanza por un fallo del modelo: devuelve `ResultadoSegundoPase` vacío con
-    el motivo en `error`. Con `conexion` registra la ejecución
-    (`tipo = 'verificacion'`) y la interacción (`rol = 'verificador'`) con el
-    consumo real y el coste; sin ella no escribe nada.
+    el motivo en `error`. Con `condicional=True`, omite la llamada al modelo
+    fuerte cuando `debe_ejecutar_segundo_pase` determina que no aporta valor.
+    Con `conexion` registra la ejecución (`tipo = 'verificacion'`) y la
+    interacción (`rol = 'verificador'`) con el consumo real y el coste.
     """
+    if condicional:
+        ejecutar, motivo = debe_ejecutar_segundo_pase(
+            ficha,
+            cobertura_provisional=cobertura_provisional,
+            nota_provisional=nota_provisional,
+        )
+        if not ejecutar:
+            return ResultadoSegundoPase(
+                veredicto="sin_cambios",
+                avisos=(motivo,),
+            )
+
     reloj = ahora or ahora_utc
     precios = precios or cargar_precios()
     presupuesto = presupuesto or Presupuesto.desde_precios(precios)

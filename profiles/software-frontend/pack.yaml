@@ -1,0 +1,35 @@
+id: software-frontend
+nombre: "Software Frontend Engineer"
+descripcion: "Puestos frontend (TypeScript, React, Vue, CSS moderno, testing y accesibilidad)."
+puesto:
+  validos:
+    - "Frontend Developer"
+    - "Desarrollador Frontend"
+    - "Frontend Engineer"
+    - "React Developer"
+    - "Vue Developer"
+    - "UI Engineer"
+  relacionados_menos_peso:
+    - "Fullstack Developer"
+    - "Web Developer"
+    - "Design Engineer"
+    - "UX Engineer"
+  descartar: ["comercial", "seo", "wordpress", "community manager"]
+  senales_datos: [frontend, react, vue, angular, typescript, javascript, css, html, playwright, accessibility]
+  marcadores_practicas: [practicas, becario, junior, intern, internship, trainee, graduate, "entry level"]
+  seniority_no_junior: [staff, principal, "head of", director, vp]
+keywords:
+  - id: stack
+    nombre: "Frontend y UI"
+    items:
+      - {nombre: TypeScript, alias: [TypeScript]}
+      - {nombre: React, alias: [React, "Next.js"]}
+      - {nombre: Vue, alias: [Vue, Nuxt]}
+      - {nombre: CSS, alias: [CSS, Tailwind]}
+      - {nombre: Accesibilidad, alias: [WCAG, a11y, accesibilidad]}
+  - id: testing
+    nombre: "Testing y calidad"
+    items:
+      - {nombre: Playwright, alias: [Playwright]}
+      - {nombre: Vitest, alias: [Vitest, Jest]}
+      - {nombre: Git, alias: [Git, GitHub]}

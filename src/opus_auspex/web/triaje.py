@@ -18,10 +18,12 @@ import re
 import sqlite3
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from opus_auspex.ofertas.guardar import EMPRESA_DESCONOCIDA, deducir_fuente_de_url
+from opus_auspex.ofertas.keywords import MatchCV, match_cv_de_ofertas
+from opus_auspex.ofertas.limpieza import marcar_oferta_archivada
 
 #: Votos válidos permitidos en el triaje.
 VOTOS_VALIDOS = ("like", "superlike", "dislike", "saltar")
@@ -130,6 +132,7 @@ class TarjetaTriaje:
     resumen: str
     total_pendientes: int
     votadas_hoy: int
+    total_recientes: int = 0
     tiene_resumen_ia: bool = False
     linkedin: str | None = None
     glassdoor: str | None = None
@@ -145,6 +148,7 @@ class TarjetaTriaje:
     oferta_duracion: str | None = None
     oferta_fecha: str | None = None
     ofertas_activas_empresa: int = 0
+    match_cv: MatchCV | None = None
 
     @property
     def dominio(self) -> str:
@@ -513,6 +517,23 @@ def _sql_oferta_idioma_compatible(alias: str) -> str:
     return "(" + " AND ".join(f"{combinado} NOT LIKE '%{p}%'" for p in patrones_excluidos) + ")"
 
 
+def _corte_reciente_iso(dias: int = 14, hoy_iso: str | None = None) -> str:
+    """Fecha ISO `AAAA-MM-DD` límite para considerar una oferta reciente (`<= dias`)."""
+    base_dia = date.fromisoformat(hoy_iso[:10]) if hoy_iso else date.today()
+    return (base_dia - timedelta(days=dias)).isoformat()
+
+
+def _sql_oferta_reciente(alias: str, corte_iso: str) -> str:
+    """Predicado SQL: oferta publicada o vista por primera vez desde `corte_iso`."""
+    fecha_expr = (
+        f"COALESCE("
+        f"NULLIF(substr(TRIM({alias}.fecha_publicacion), 1, 10), ''), "
+        f"substr(TRIM({alias}.visto_primera_vez), 1, 10)"
+        f")"
+    )
+    return f"({alias}.id IS NOT NULL AND {fecha_expr} >= '{corte_iso}')"
+
+
 def _sql_subconsulta_mejor_oferta(
     filtro_sevilla: bool = False,
     filtro_remoto: bool = False,
@@ -524,10 +545,14 @@ def _sql_subconsulta_mejor_oferta(
     filtro_con_oferta: bool = False,
     filtro_nov_may: bool = False,
     filtro_idioma: bool = False,
+    filtro_recientes: bool = False,
+    corte_reciente_iso: str | None = None,
 ) -> str:
     """Subconsulta que elige la mejor oferta por empresa priorizando las que cumplen filtros.
 
-    Prioriza ofertas activas, de prácticas/beca/trainee sobre junior, y con título válido.
+    Excluye ofertas archivadas (`o.archivada = 0`) y ofertas ya omitidas en
+    `triaje_ofertas`, y prioriza activas, prácticas/beca/trainee, título válido
+    y fecha de publicación más reciente.
     """
     criterios_oferta: list[str] = []
     ubicaciones_oferta: list[str] = []
@@ -554,6 +579,8 @@ def _sql_subconsulta_mejor_oferta(
         criterios_oferta.append(_sql_oferta_nov_may("o"))
     if filtro_idioma:
         criterios_oferta.append(_sql_oferta_idioma_compatible("o"))
+    if filtro_recientes and corte_reciente_iso:
+        criterios_oferta.append(_sql_oferta_reciente("o", corte_reciente_iso))
 
     orden_match = ""
     if criterios_oferta:
@@ -569,11 +596,13 @@ def _sql_subconsulta_mejor_oferta(
             {orden_match}CASE WHEN o.estado = 'Activa' THEN 0 ELSE 1 END ASC,
             CASE WHEN o.nivel IN ('practicas', 'becario', 'trainee') THEN 0 WHEN o.nivel = 'junior' THEN 1 ELSE 2 END ASC,
             CASE WHEN o.tipo_titulo = 'Válido' THEN 0 WHEN o.tipo_titulo = 'Relacionado' THEN 1 ELSE 2 END ASC,
+            COALESCE(NULLIF(substr(TRIM(o.fecha_publicacion), 1, 10), ''), substr(TRIM(o.visto_primera_vez), 1, 10)) DESC,
             o.visto_ultima_vez DESC,
             o.id DESC
         ) AS orden
       FROM ofertas AS o
-      WHERE o.id NOT IN (SELECT oferta_id FROM triaje_ofertas)
+      WHERE o.archivada = 0
+        AND o.id NOT IN (SELECT oferta_id FROM triaje_ofertas)
     """
 
 
@@ -588,6 +617,8 @@ def construir_condiciones_triaje(
     filtro_con_oferta: bool = False,
     filtro_nov_may: bool = False,
     filtro_idioma: bool = False,
+    filtro_recientes: bool = False,
+    corte_reciente_iso: str | None = None,
 ) -> list[str]:
     """Construye las cláusulas WHERE para el triaje según los filtros activos."""
     condiciones = [
@@ -655,6 +686,10 @@ def construir_condiciones_triaje(
     if filtro_idioma:
         condiciones.append(f"(mo.id IS NULL OR {_sql_oferta_idioma_compatible('mo')})")
 
+    # Filtro de antigüedad reciente (ej. últimos 14 días)
+    if filtro_recientes and corte_reciente_iso:
+        condiciones.append(f"(mo.id IS NOT NULL AND {_sql_oferta_reciente('mo', corte_reciente_iso)})")
+
     return condiciones
 
 
@@ -692,8 +727,12 @@ def contar_pendientes(
     filtro_con_oferta: bool = False,
     filtro_nov_may: bool = False,
     filtro_idioma: bool = False,
+    filtro_recientes: bool = False,
+    dias_recientes: int = 14,
+    hoy_iso: str | None = None,
 ) -> int:
     """Devuelve cuántas empresas quedan por clasificar según los filtros activos."""
+    corte = _corte_reciente_iso(dias=dias_recientes, hoy_iso=hoy_iso)
     condiciones = construir_condiciones_triaje(
         filtro_sevilla=filtro_sevilla,
         filtro_remoto=filtro_remoto,
@@ -705,6 +744,8 @@ def contar_pendientes(
         filtro_con_oferta=filtro_con_oferta,
         filtro_nov_may=filtro_nov_may,
         filtro_idioma=filtro_idioma,
+        filtro_recientes=filtro_recientes,
+        corte_reciente_iso=corte,
     )
     subconsulta_mo = _sql_subconsulta_mejor_oferta(
         filtro_sevilla=filtro_sevilla,
@@ -717,6 +758,8 @@ def contar_pendientes(
         filtro_con_oferta=filtro_con_oferta,
         filtro_nov_may=filtro_nov_may,
         filtro_idioma=filtro_idioma,
+        filtro_recientes=filtro_recientes,
+        corte_reciente_iso=corte,
     )
 
     sql = f"""
@@ -731,7 +774,47 @@ def contar_pendientes(
     return int(fila[0]) if fila else 0
 
 
-def contar_presets(conexion: sqlite3.Connection) -> dict[str, int]:
+def contar_pendientes_recientes(
+    conexion: sqlite3.Connection,
+    *,
+    filtro_sevilla: bool = False,
+    filtro_remoto: bool = False,
+    filtro_europa: bool = False,
+    filtro_datos: bool = False,
+    filtro_practicas: bool = False,
+    filtro_primer_empleo: bool = False,
+    filtro_sin_senior: bool = False,
+    filtro_con_oferta: bool = False,
+    filtro_nov_may: bool = False,
+    filtro_idioma: bool = False,
+    dias_recientes: int = 14,
+    hoy_iso: str | None = None,
+) -> int:
+    """Devuelve cuántas empresas pendientes tienen oferta reciente (`<= dias_recientes`)."""
+    return contar_pendientes(
+        conexion,
+        filtro_sevilla=filtro_sevilla,
+        filtro_remoto=filtro_remoto,
+        filtro_europa=filtro_europa,
+        filtro_datos=filtro_datos,
+        filtro_practicas=filtro_practicas,
+        filtro_primer_empleo=filtro_primer_empleo,
+        filtro_sin_senior=filtro_sin_senior,
+        filtro_con_oferta=filtro_con_oferta,
+        filtro_nov_may=filtro_nov_may,
+        filtro_idioma=filtro_idioma,
+        filtro_recientes=True,
+        dias_recientes=dias_recientes,
+        hoy_iso=hoy_iso,
+    )
+
+
+def contar_presets(
+    conexion: sqlite3.Connection,
+    *,
+    dias_recientes: int = 14,
+    hoy_iso: str | None = None,
+) -> dict[str, int]:
     """Devuelve los pendientes reales para cada preset del triaje."""
     return {
         "primer_empleo": contar_pendientes(
@@ -749,6 +832,17 @@ def contar_presets(conexion: sqlite3.Connection) -> dict[str, int]:
             filtro_datos=True,
             filtro_sin_senior=True,
             filtro_con_oferta=True,
+        ),
+        "recientes_14d": contar_pendientes(
+            conexion,
+            filtro_sevilla=True,
+            filtro_remoto=True,
+            filtro_datos=True,
+            filtro_sin_senior=True,
+            filtro_con_oferta=True,
+            filtro_recientes=True,
+            dias_recientes=dias_recientes,
+            hoy_iso=hoy_iso,
         ),
         "prospeccion_sevilla": contar_pendientes(
             conexion,
@@ -783,16 +877,19 @@ def obtener_siguiente_tarjeta(
     filtro_con_oferta: bool = False,
     filtro_nov_may: bool = False,
     filtro_idioma: bool = False,
+    filtro_recientes: bool = False,
+    dias_recientes: int = 14,
     hoy_iso: str | None = None,
     empresa_fijada: int | None = None,
 ) -> TarjetaTriaje | None:
     """Obtiene la siguiente empresa pendiente para mostrar en la tarjeta de triaje.
 
-    Prioriza empresas sevillanas y con ofertas activas que encajan con los filtros
+    Prioriza empresas con ofertas activas recientes que encajan con los filtros
     activos para que el triaje sea relevante y rápido. Si `empresa_fijada` está
-    indicado (tras saltar una oferta concreta), mantiene esa empresa visible para
-    que la persona pueda seguir valorándola o ver su siguiente oferta.
+    indicado (tras saltar o archivar una oferta concreta), mantiene esa empresa
+    visible para que la persona pueda seguir valorándola o ver su siguiente oferta.
     """
+    corte = _corte_reciente_iso(dias=dias_recientes, hoy_iso=hoy_iso)
     parametros: list[Any] = []
     subconsulta_mo = _sql_subconsulta_mejor_oferta(
         filtro_sevilla=filtro_sevilla,
@@ -805,6 +902,8 @@ def obtener_siguiente_tarjeta(
         filtro_con_oferta=filtro_con_oferta,
         filtro_nov_may=filtro_nov_may,
         filtro_idioma=filtro_idioma,
+        filtro_recientes=filtro_recientes,
+        corte_reciente_iso=corte,
     )
 
     if empresa_fijada is not None:
@@ -826,6 +925,8 @@ def obtener_siguiente_tarjeta(
             filtro_con_oferta=filtro_con_oferta,
             filtro_nov_may=filtro_nov_may,
             filtro_idioma=filtro_idioma,
+            filtro_recientes=filtro_recientes,
+            corte_reciente_iso=corte,
         )
 
         if saltadas:
@@ -875,6 +976,7 @@ def obtener_siguiente_tarjeta(
       CASE WHEN mo.estado = 'Activa' THEN 0 ELSE 1 END ASC,
       CASE WHEN mo.nivel IN ('practicas', 'becario', 'trainee') THEN 0 WHEN mo.nivel = 'junior' THEN 1 ELSE 2 END ASC,
       CASE WHEN mo.id IS NOT NULL THEN 0 ELSE 1 END ASC,
+      COALESCE(NULLIF(substr(TRIM(mo.fecha_publicacion), 1, 10), ''), substr(TRIM(mo.visto_primera_vez), 1, 10)) DESC,
       e.id ASC
     LIMIT 1
     """
@@ -963,16 +1065,42 @@ def obtener_siguiente_tarjeta(
         filtro_con_oferta=filtro_con_oferta,
         filtro_nov_may=filtro_nov_may,
         filtro_idioma=filtro_idioma,
+        filtro_recientes=filtro_recientes,
+        dias_recientes=dias_recientes,
+        hoy_iso=hoy_iso,
+    )
+    recientes = contar_pendientes_recientes(
+        conexion,
+        filtro_sevilla=filtro_sevilla,
+        filtro_remoto=filtro_remoto,
+        filtro_europa=filtro_europa,
+        filtro_datos=filtro_datos,
+        filtro_practicas=filtro_practicas,
+        filtro_primer_empleo=filtro_primer_empleo,
+        filtro_sin_senior=filtro_sin_senior,
+        filtro_con_oferta=filtro_con_oferta,
+        filtro_nov_may=filtro_nov_may,
+        filtro_idioma=filtro_idioma,
+        dias_recientes=dias_recientes,
+        hoy_iso=hoy_iso,
     )
     votadas = contar_votadas_hoy(conexion, hoy_iso=hoy_iso)
     ofertas_activas_empresa = 0
+    match_cv: MatchCV | None = None
     if fila["oferta_id"] is not None:
         fila_n = conexion.execute(
             "SELECT COUNT(*) FROM ofertas WHERE empresa_id = ? AND estado = 'Activa'"
+            " AND archivada = 0"
             " AND id NOT IN (SELECT oferta_id FROM triaje_ofertas)",
             (fila["empresa_id"],),
         ).fetchone()
         ofertas_activas_empresa = int(fila_n[0]) if fila_n else 0
+        try:
+            match_cv = match_cv_de_ofertas(conexion, [int(fila["oferta_id"])]).get(
+                int(fila["oferta_id"])
+            )
+        except Exception:
+            match_cv = None
 
     return TarjetaTriaje(
         empresa_id=fila["empresa_id"],
@@ -991,6 +1119,7 @@ def obtener_siguiente_tarjeta(
         resumen=resumen,
         total_pendientes=pendientes,
         votadas_hoy=votadas,
+        total_recientes=recientes,
         tiene_resumen_ia=tiene_resumen_ia,
         linkedin=fila["linkedin"],
         glassdoor=fila["glassdoor"],
@@ -1006,6 +1135,25 @@ def obtener_siguiente_tarjeta(
         oferta_duracion=fila["oferta_duracion"],
         oferta_fecha=fila["oferta_fecha"],
         ofertas_activas_empresa=ofertas_activas_empresa,
+        match_cv=match_cv,
+    )
+
+
+def archivar_oferta_triaje(
+    conexion: sqlite3.Connection,
+    oferta_id: int,
+    *,
+    caducada: bool = True,
+    ahora_iso: str | None = None,
+) -> bool:
+    """Marca una oferta como cerrada/archivada desde el triaje para que no vuelva a salir."""
+    momento = datetime.fromisoformat(ahora_iso) if ahora_iso else None
+    return marcar_oferta_archivada(
+        conexion,
+        oferta_id,
+        archivada=True,
+        caducada=caducada,
+        ahora=momento,
     )
 
 

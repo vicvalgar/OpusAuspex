@@ -19,3 +19,7 @@ jobs:
         run: python -m pip install --upgrade pip && pip install -e ".[dev]"
       - name: Ejecutar suite de pruebas
         run: pytest -q
+      - name: Smoke check demo y benchmark
+        run: |
+          python -m opus_auspex demo --solo-crear --ruta /tmp/opus-auspex-demo.sqlite
+          python evals/golden_benchmark.py

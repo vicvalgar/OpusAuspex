@@ -6,7 +6,7 @@ descripción de las ofertas guardadas en SQLite, y cruza el resultado con el
 inventario del CV (`tengo`, `falta`).
 
 Este módulo es puro sobre `sqlite3.Connection` y no importa FastAPI: se usa
-tanto desde la ingesta (`guardar.py`), como desde el CLI (`opus-auspex keywords`) y
+tanto desde la ingesta (`guardar.py`), como desde el CLI (`workia keywords`) y
 el panel web (`/keywords` y `/empresa/{id}`).
 """
 
@@ -30,6 +30,7 @@ __all__ = [
     "FilaKeyword",
     "FiltrosKeywords",
     "KeywordDetectada",
+    "MatchCV",
     "OfertaKeyword",
     "ResumenKeywords",
     "ResumenRecalculo",
@@ -38,8 +39,10 @@ __all__ = [
     "exportar_csv",
     "extraer_keywords",
     "keywords_de_ofertas",
+    "match_cv_de_ofertas",
     "ofertas_de_keyword",
     "recalcular_keywords",
+    "resumen_match_cv",
 ]
 
 ETIQUETAS_ESTADO_CV: dict[str, str] = {
@@ -160,11 +163,13 @@ def _normalizar(texto: str | None) -> str:
 @lru_cache(maxsize=8)
 def _compilar_catalogo(
     catalogo: CatalogoKeywords,
-) -> tuple[tuple[str, str, str, str, tuple[re.Pattern[str], ...]], ...]:
+) -> tuple[tuple[str, str, str, str, tuple[tuple[str, re.Pattern[str]], ...]], ...]:
     """Compila los patrones de palabra completa de cada keyword del catálogo."""
-    compiladas: list[tuple[str, str, str, str, tuple[re.Pattern[str], ...]]] = []
+    compiladas: list[
+        tuple[str, str, str, str, tuple[tuple[str, re.Pattern[str]], ...]]
+    ] = []
     for kw in catalogo.keywords:
-        patrones: list[re.Pattern[str]] = []
+        patrones: list[tuple[str, re.Pattern[str]]] = []
         for alias in kw.alias:
             alias_norm = _normalizar(alias)
             if not alias_norm:
@@ -172,7 +177,7 @@ def _compilar_catalogo(
             patron = re.compile(
                 rf"(?<![a-z0-9]){re.escape(alias_norm)}(?![a-z0-9])"
             )
-            patrones.append(patron)
+            patrones.append((alias_norm, patron))
         compiladas.append(
             (kw.nombre, kw.categoria_id, kw.categoria, kw.estado_cv, tuple(patrones))
         )
@@ -192,8 +197,16 @@ def extraer_keywords(
 
     encontradas: list[KeywordDetectada] = []
     for nombre, cat_id, cat_nombre, estado_cv, patrones in _compilar_catalogo(catalogo):
-        en_titulo = bool(titulo_norm and any(p.search(titulo_norm) for p in patrones))
-        en_desc = bool(desc_norm and any(p.search(desc_norm) for p in patrones))
+        # Comprobar primero en C si la subcadena existe evita ejecutar
+        # cientos de regex con lookarounds sobre textos largos.
+        en_titulo = bool(
+            titulo_norm
+            and any(alias in titulo_norm and p.search(titulo_norm) for alias, p in patrones)
+        )
+        en_desc = bool(
+            desc_norm
+            and any(alias in desc_norm and p.search(desc_norm) for alias, p in patrones)
+        )
         if en_titulo or en_desc:
             encontradas.append(
                 KeywordDetectada(
@@ -535,6 +548,66 @@ def keywords_de_ofertas(
     # Priorizamos en_titulo primero y luego orden dentro del estado CV o alfabético
     # ya resuelto por la query; devolvemos tuplas inmutables.
     return {oid: tuple(lista) for oid, lista in agrupadas.items()}
+
+
+@dataclass(frozen=True, slots=True)
+class MatchCV:
+    """Resumen determinista de coincidencia entre una oferta y el CV actual."""
+
+    tengo: int
+    total: int
+    porcentaje: int
+    faltantes: tuple[str, ...] = ()
+
+    @property
+    def nivel(self) -> str:
+        """Nivel visual: `alto` (>=70%), `medio` (>=40%) o `bajo`."""
+        if self.porcentaje >= 70:
+            return "alto"
+        if self.porcentaje >= 40:
+            return "medio"
+        return "bajo"
+
+    @property
+    def etiqueta(self) -> str:
+        """Texto corto para insignias en ranking y triaje."""
+        return f"CV {self.porcentaje} % ({self.tengo}/{self.total})"
+
+    @property
+    def tooltip(self) -> str:
+        """Detalle de skills coincidentes o faltantes para el atributo title."""
+        if not self.faltantes:
+            return f"Tu CV cubre {self.tengo} de {self.total} skills detectadas."
+        lista = ", ".join(self.faltantes[:6])
+        extra = f" (+{len(self.faltantes) - 6})" if len(self.faltantes) > 6 else ""
+        return f"Tu CV cubre {self.tengo}/{self.total} skills. Faltan: {lista}{extra}"
+
+
+def resumen_match_cv(keywords: Iterable[KeywordDetectada]) -> MatchCV | None:
+    """Calcula el % de coincidencia con el CV desde una lista de keywords."""
+    lista = list(keywords)
+    if not lista:
+        return None
+    tengo = sum(1 for kw in lista if kw.estado_cv == "tengo")
+    faltantes = tuple(kw.keyword for kw in lista if kw.estado_cv != "tengo")
+    total = len(lista)
+    porcentaje = round((tengo / total) * 100)
+    return MatchCV(tengo=tengo, total=total, porcentaje=porcentaje, faltantes=faltantes)
+
+
+def match_cv_de_ofertas(
+    conexion: sqlite3.Connection,
+    oferta_ids: Iterable[int],
+    catalogo: CatalogoKeywords | None = None,
+) -> dict[int, MatchCV]:
+    """Calcula en una sola consulta el match de CV para un conjunto de ofertas."""
+    por_oferta = keywords_de_ofertas(conexion, oferta_ids, catalogo=catalogo)
+    resultado: dict[int, MatchCV] = {}
+    for oid, kws in por_oferta.items():
+        match = resumen_match_cv(kws)
+        if match is not None:
+            resultado[oid] = match
+    return resultado
 
 
 def exportar_csv(resumen: ResumenKeywords) -> str:

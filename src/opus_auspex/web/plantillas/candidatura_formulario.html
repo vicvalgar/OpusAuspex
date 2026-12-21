@@ -66,11 +66,69 @@
       <label for="campo-notas">Notas</label>
       <textarea id="campo-notas" name="notas" rows="4">{{ valores.notas }}</textarea>
 
+      <label for="campo-cv-usado">Versión de CV enviada</label>
+      <input id="campo-cv-usado" type="text" name="cv_usado" value="{{ valores.cv_usado or '' }}"
+             placeholder="Ej: CV_Data_Analyst_v3_ES.pdf">
+
+      <label for="campo-canal">Canal</label>
+      <select id="campo-canal" name="canal">
+        <option value="">Sin especificar</option>
+        {% for canal in canales or () %}
+        <option value="{{ canal }}"{% if valores.canal == canal %} selected{% endif %}>{{ canal }}</option>
+        {% endfor %}
+      </select>
+
+      <label for="campo-enlace-portal">Enlace del portal del candidato</label>
+      <input id="campo-enlace-portal" type="url" name="enlace_portal" value="{{ valores.enlace_portal or '' }}"
+             placeholder="https://...">
+
+      <label for="campo-salario">Salario ofrecido / rango</label>
+      <input id="campo-salario" type="text" name="salario_ofrecido" value="{{ valores.salario_ofrecido or '' }}"
+             placeholder="Ej: 1.200 €/mes o 24.000 € b/a">
+
+      <label for="campo-motivo-descarte">Motivo de cierre / descarte propio</label>
+      <input id="campo-motivo-descarte" type="text" name="motivo_descarte_propio" value="{{ valores.motivo_descarte_propio or '' }}"
+             placeholder="Opcional: por qué se cerró o descartó">
+
       <div class="acciones">
         <button class="boton" type="submit">{{ boton }}</button>
+        {% if candidatura_id %}
+        <a class="enlace" href="/candidaturas/{{ candidatura_id }}/preparar">Hoja de preparación</a>
+        {% endif %}
         <a class="enlace" href="/candidaturas">Volver a candidaturas</a>
       </div>
     </form>
+
+    {% if candidatura_id %}
+    <section class="panel" style="margin-top: 24px;" aria-labelledby="titulo-timeline">
+      <h2 id="titulo-timeline">Historial y hitos</h2>
+      <form class="formulario-en-linea" method="post" action="/candidaturas/{{ candidatura_id }}/evento" style="margin-bottom: 14px; flex-wrap: wrap;">
+        <select name="tipo" aria-label="Tipo de hito">
+          {% for tipo, etiqueta in (tipos_evento or {}).items() %}
+          {% if tipo not in ('creacion', 'cambio_estado') %}
+          <option value="{{ tipo }}">{{ etiqueta }}</option>
+          {% endif %}
+          {% endfor %}
+        </select>
+        <input type="date" name="fecha" aria-label="Fecha del hito">
+        <input type="text" name="nota" placeholder="Ej: Llamada de 20 min con RRHH" style="min-width: 240px;">
+        <button class="boton boton-pequeno" type="submit">Añadir hito</button>
+      </form>
+      {% if eventos %}
+      <ul class="timeline-lista">
+        {% for ev in eventos %}
+        <li>
+          <span class="timeline-fecha">{{ ev.fecha }}</span>
+          <strong>{{ ev.etiqueta }}</strong>
+          {% if ev.nota %}<span class="secundario">· {{ ev.nota }}</span>{% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="secundario">Aún no hay hitos registrados en esta candidatura.</p>
+      {% endif %}
+    </section>
+    {% endif %}
   </main>
 </body>
 </html>

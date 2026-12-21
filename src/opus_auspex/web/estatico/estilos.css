@@ -1020,6 +1020,24 @@ a:hover {
   border-color: var(--acento-borde);
 }
 
+.etiqueta-cv-alto {
+  color: var(--banda-prioridad-alta);
+  background: var(--banda-prioridad-alta-bg);
+  border-color: var(--banda-prioridad-alta-bd);
+}
+
+.etiqueta-cv-medio {
+  color: var(--banda-reserva);
+  background: var(--banda-reserva-bg);
+  border-color: var(--banda-reserva-bd);
+}
+
+.etiqueta-cv-bajo {
+  color: var(--tinta-suave);
+  background: var(--superficie-suave);
+  border-color: var(--linea);
+}
+
 .etiqueta.estado-ok {
   color: var(--banda-prioridad-alta);
   background: var(--banda-prioridad-alta-bg);
@@ -2074,6 +2092,162 @@ a:hover {
 .tinder-meta-nivel {
   border-color: var(--acento-borde);
   color: var(--acento);
+}
+
+.tinder-meta-cv-alto {
+  border-color: var(--banda-prioridad-alta-bd);
+  background: var(--banda-prioridad-alta-bg);
+  color: var(--banda-prioridad-alta);
+}
+
+.tinder-meta-cv-medio {
+  border-color: var(--banda-reserva-bd);
+  background: var(--banda-reserva-bg);
+  color: var(--banda-reserva);
+}
+
+.tinder-meta-cv-bajo {
+  border-color: var(--linea);
+  background: var(--superficie-suave);
+  color: var(--tinta-suave);
+}
+
+/* --- Mini-CRM de Candidaturas (Ola 2) ----------------------------------- */
+
+.embudo-barra {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.embudo-item {
+  flex: 1 1 130px;
+  padding: 12px 14px;
+  background: var(--superficie);
+  border: 1px solid var(--linea);
+  border-radius: var(--radio-md);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.embudo-item strong {
+  font-size: 1.25rem;
+  color: var(--tinta);
+}
+
+.embudo-item span {
+  font-size: var(--texto-xs);
+  color: var(--tinta-suave);
+}
+
+.kanban-tablero {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+
+.kanban-columna {
+  background: var(--superficie-suave);
+  border: 1px solid var(--linea);
+  border-radius: var(--radio-md);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.kanban-cabecera {
+  margin: 0 0 4px;
+  font-size: var(--texto-sm);
+  font-weight: 700;
+}
+
+.kanban-tarjeta {
+  background: var(--superficie);
+  border: 1px solid var(--linea);
+  border-radius: var(--radio-sm);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.kanban-titulo a {
+  font-weight: 600;
+  color: var(--tinta);
+  text-decoration: none;
+}
+
+.kanban-meta,
+.kanban-acciones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.kanban-estado-form {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.kanban-estado-form select {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: var(--texto-xs);
+}
+
+.kanban-vacio {
+  margin: 4px 0;
+  font-size: var(--texto-xs);
+}
+
+.timeline-lista {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.timeline-lista li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: baseline;
+  padding: 8px 10px;
+  background: var(--superficie-suave);
+  border-left: 3px solid var(--acento);
+  border-radius: var(--radio-sm);
+}
+
+.timeline-fecha {
+  font-size: var(--texto-xs);
+  color: var(--tinta-suave);
+  font-variant-numeric: tabular-nums;
+}
+
+.prep-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 16px;
+}
+
+.prep-kw-cols {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.tinder-oferta-acciones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .btn-saltar-oferta {

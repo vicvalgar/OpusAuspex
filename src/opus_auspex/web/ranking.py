@@ -57,6 +57,8 @@ from typing import Any
 
 from ..agente.puntuacion import Evaluacion, ordenar_evaluaciones
 from ..config import AliasDeUbicacion
+from ..ofertas.keywords import MatchCV, match_cv_de_ofertas
+from ..ofertas.limpieza import es_oferta_reciente
 
 #: Valores que se aceptan como «sí» en un parámetro booleano de la URL.
 VERDADEROS = ("1", "true", "si", "sí", "yes", "on")
@@ -105,7 +107,7 @@ SIN_EVALUAR = "Sin evaluar"
 #: Texto de la etiqueta del **nivel** de la oferta (migración `007`, S2).
 #: Inicial mayúscula y nada más: `docs/06_DISENO_UI.md` prohíbe las mayúsculas
 #: sostenidas en las etiquetas, y un emoji no es texto. Los valores canónicos
-#: son los de `opus_auspex.ofertas.filtro.NIVELES`; un nivel que no esté aquí no
+#: son los de `workia.ofertas.filtro.NIVELES`; un nivel que no esté aquí no
 #: pinta etiqueta, porque la plantilla no inventa texto.
 ETIQUETAS_NIVEL = {
     "junior": "Junior",
@@ -156,7 +158,9 @@ SQL_RANKING = """
 SELECT
   v.*,
   e.ficha_json AS ficha_json,
-  o.publicada_por_agencia AS oferta_publicada_por_agencia
+  o.publicada_por_agencia AS oferta_publicada_por_agencia,
+  o.visto_primera_vez AS oferta_visto_primera_vez,
+  COALESCE(o.archivada, 0) AS oferta_archivada
 FROM v_resumen AS v
 LEFT JOIN evaluaciones AS e
   ON e.id = v.evaluacion_id
@@ -268,6 +272,22 @@ class FilaRanking:
     #: regla de «última».
     justificacion: str | None = None
     ficha: Mapping[str, Any] = field(default_factory=dict)
+    oferta_fecha_publicacion: str | None = None
+    oferta_visto_primera_vez: str | None = None
+    oferta_archivada: bool = False
+    oferta_id: int | None = None
+    match_cv: MatchCV | None = None
+
+    def es_reciente(self, *, dias: int = 14, hoy: date | None = None) -> bool:
+        """¿Tiene mejor oferta activa, no archivada y de los últimos `dias` días?"""
+        if self.oferta_archivada or self.oferta_estado != "Activa":
+            return False
+        return es_oferta_reciente(
+            self.oferta_fecha_publicacion,
+            self.oferta_visto_primera_vez,
+            dias=dias,
+            hoy=hoy,
+        )
 
     # --- Valores de la ficha -------------------------------------------------
 
@@ -379,7 +399,11 @@ class FilaRanking:
     @property
     def distancia_min(self) -> int | None:
         """Distancia en coche: la de la ficha y, si falta, la de la oferta."""
-        valor = self.valor_ficha("distancia_min_coche")
+        valor = (
+            self.valor_ficha("distancia_min_origen")
+            or self.valor_ficha("distancia_min_coche")
+            or self.valor_ficha("distancia_min_coche_espartinas")
+        )
         if valor is not None:
             try:
                 return int(float(valor))
@@ -417,7 +441,9 @@ def _ciudades_por_empresa(
 
 
 def _fila_de_resumen(
-    fila: sqlite3.Row, ciudades: Mapping[int, tuple[str, ...]]
+    fila: sqlite3.Row,
+    ciudades: Mapping[int, tuple[str, ...]],
+    matches_cv: Mapping[int, MatchCV] | None = None,
 ) -> FilaRanking:
     """Una fila de `SQL_RANKING` como `FilaRanking`.
 
@@ -426,6 +452,8 @@ def _fila_de_resumen(
     sería trabajo duplicado sobre la misma base entera.
     """
     ficha = ficha_de(fila["ficha_json"])
+    oferta_id = int(fila["oferta_id"]) if fila["oferta_id"] is not None else None
+    match_cv = (matches_cv or {}).get(oferta_id) if oferta_id is not None else None
     return FilaRanking(
         empresa_id=int(fila["empresa_id"]),
         empresa=str(fila["empresa"]),
@@ -454,6 +482,11 @@ def _fila_de_resumen(
         ciudades=ciudades.get(int(fila["empresa_id"]), ()),
         justificacion=justificacion_de(ficha),
         ficha=ficha,
+        oferta_fecha_publicacion=fila["oferta_fecha_publicacion"],
+        oferta_visto_primera_vez=fila["oferta_visto_primera_vez"],
+        oferta_archivada=bool(fila["oferta_archivada"]),
+        oferta_id=oferta_id,
+        match_cv=match_cv,
     )
 
 
@@ -467,9 +500,13 @@ def leer_ranking(
     nota, y esconderlas haría que el ranking olvidara empresas ya apuntadas.
     """
     ciudades = _ciudades_por_empresa(conexion)
-    filas = [
-        _fila_de_resumen(fila, ciudades) for fila in conexion.execute(SQL_RANKING)
-    ]
+    crudas = conexion.execute(SQL_RANKING).fetchall()
+    oferta_ids = [int(f["oferta_id"]) for f in crudas if f["oferta_id"] is not None]
+    try:
+        matches_cv = match_cv_de_ofertas(conexion, oferta_ids)
+    except Exception:
+        matches_cv = {}
+    filas = [_fila_de_resumen(fila, ciudades, matches_cv) for fila in crudas]
     return ordenar(filas, margen=margen)
 
 
@@ -539,6 +576,7 @@ class Filtros:
     ubicacion: str | None = None
     sin_evaluar: bool = False
     solo_activas: bool = False
+    recientes: bool = False
 
     @classmethod
     def desde_parametros(cls, parametros: Mapping[str, str]) -> Filtros:
@@ -564,6 +602,7 @@ class Filtros:
             ubicacion=_texto(parametros, "ubicacion"),
             sin_evaluar=_booleano(parametros, "sin_evaluar"),
             solo_activas=_booleano(parametros, "solo_activas"),
+            recientes=_booleano(parametros, "recientes"),
         )
 
     def activos(self) -> bool:
@@ -572,7 +611,7 @@ class Filtros:
         `sin_evaluar` cuenta como filtro: cambia lo que se ve, y el enlace al
         CSV tiene que arrastrarlo.
         """
-        if self.sin_evaluar or self.solo_activas:
+        if self.sin_evaluar or self.solo_activas or self.recientes:
             return True
         return any(
             valor is not None
@@ -608,6 +647,8 @@ class Filtros:
             total += 1
         if self.solo_activas:
             total += 1
+        if self.recientes:
+            total += 1
         return total
 
     def como_parametros(self) -> list[tuple[str, str]]:
@@ -631,6 +672,8 @@ class Filtros:
             pares.append(("sin_evaluar", "1"))
         if self.solo_activas:
             pares.append(("solo_activas", "1"))
+        if self.recientes:
+            pares.append(("recientes", "1"))
         return pares
 
 
@@ -639,6 +682,8 @@ def filtrar(
     filtros: Filtros,
     *,
     alias_de_ubicacion: AliasDeUbicacion,
+    hoy: date | None = None,
+    dias_recientes: int = 14,
 ) -> list[FilaRanking]:
     """Aplica los filtros activos. Se combinan entre sí (todos a la vez).
 
@@ -675,6 +720,12 @@ def filtrar(
     if filtros.solo_activas:
         resultado = [
             fila for fila in resultado if fila.num_ofertas_activas > 0
+        ]
+    if filtros.recientes:
+        resultado = [
+            fila
+            for fila in resultado
+            if fila.es_reciente(dias=dias_recientes, hoy=hoy)
         ]
     if filtros.nota_min is not None:
         resultado = [

@@ -40,6 +40,9 @@ def conectar(ruta: Path | str | None = None) -> sqlite3.Connection:
     conexion.row_factory = sqlite3.Row
     conexion.execute("PRAGMA foreign_keys = ON")
     conexion.execute("PRAGMA busy_timeout = 5000")
+    if str(destino) != ":memory:":
+        # WAL permite lecturas concurrentes mientras una tanda escribe.
+        conexion.execute("PRAGMA journal_mode = WAL")
     return conexion
 
 

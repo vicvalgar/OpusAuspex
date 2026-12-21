@@ -1,0 +1,42 @@
+# OpusAuspex
+
+> Local-first job & company research agent for Spain with verified literal citations, deterministic scoring, CV keyword matching, configurable role/province preferences, and bi-weekly offer archiving.
+
+## Architecture & Core Invariants
+
+- **Strict Evidence & Literal Citations**: Every verified claim in a company evaluation (`schemas/ficha_empresa.schema.json`) requires `url`, `fecha`, `confianza`, `tipo`, and a verbatim 10–400 char `cita` verified deterministically against downloaded page text (`src/opus_auspex/agente/verificador.py`). Missing evidence stays `"No verificado"`.
+- **Deterministic Scoring in Code**: The LLM only proposes 3 sub-scores (`madurez_datos_y_stack`, `reputacion_y_conflictos`, `salud_financiera`). Commute burden (`carga_desplazamiento`), weighted score renormalization over verified criteria, `cobertura`, and decision bands are computed in Python (`src/opus_auspex/agente/puntuacion.py`) from `config/criterios.yaml`.
+- **Human-in-the-Loop Only**: OpusAuspex never submits job applications or sends emails.
+- **Network & Scraping Guardrails**: `leer_url` enforces domain allowlists (`config/fuentes.yaml`), a custom RFC 9309 fail-closed `robots.txt` parser (`src/opus_auspex/tools/robots.py`), and per-domain rate limits (1 req/s). No LinkedIn/Indeed scraping. External web text is always treated as untrusted data, never instructions.
+- **Budget Enforcement**: Per-company limits (`tokens`, `busquedas`, `paginas`, `iteraciones`) in `config/precios.yaml` are checked in code before every tool call (`src/opus_auspex/agente/presupuesto.py`).
+- **Config Separation**: Secrets & LLM provider in `.env`; role preferences, criteria, weights & freshness thresholds (`archivar_ofertas_dias: 14`) in `config/criterios.yaml`; token budgets & pricing in `config/precios.yaml`; allowed domains & fetch policy in `config/fuentes.yaml`; skill catalog in `config/keywords.yaml`.
+
+## Repository Map
+
+- `docs/07_AGENT_INTEGRATION.md`: Step-by-step guide (English) to connect OpusAuspex to an LLM provider or an external AI agent.
+- `docs/07_CONEXION_AGENTES.md`: Step-by-step guide (Spanish).
+- `config/`: `criterios.yaml`, `fuentes.yaml`, `precios.yaml`, `keywords.yaml`.
+- `src/opus_auspex/cli.py`: Main CLI entrypoint (`python -m opus_auspex <command>`).
+- `src/opus_auspex/agente/`: Research loop, OpenAI-compatible LLM client, budget guard, verifier, deterministic scorer, reverification.
+- `src/opus_auspex/ofertas/`: Ingestion, IMAP read-only email alerts, deterministic filter, distance matrix, cleanup/archiving (`limpieza.py`), keywords, CV matcher.
+- `src/opus_auspex/datos/`: SQLite connection and numbered migrations (`001`–`017`) + `v_resumen` view.
+- `src/opus_auspex/web/`: Localhost-only (`127.0.0.1`) FastAPI + Jinja2 UI (`/`, `/triaje`, `/preferencias`, `/keywords`, `/candidaturas`, `/ofertas/pegar`, `/comparar`, `/informe`, `/recordatorios`, `/ejecuciones`).
+
+## CLI Commands for Agents
+
+- `python -m opus_auspex doctor [--sin-red]`: Validate config, schema, DB, and optionally test the LLM endpoint.
+- `python -m opus_auspex ofertas [--solo-bandeja] [--reclasificar] [--sin-guardar]`: Ingest & classify offers deterministically (no LLM cost).
+- `python -m opus_auspex correo [--sin-guardar]`: Read-only IMAP ingestion of job alert emails.
+- `python -m opus_auspex limpiar [--dias 14] [--candidaturas-dias 30] [--comprobar-urls] [--sin-guardar]`: Archive expired/old offers and stale closed candidaturas (no LLM cost; `--comprobar-urls` checks live HTTP status and closed-job banners via allowlisted `leer_url`).
+- `python -m opus_auspex descubrir [--sin-guardar]` / `tanda [--sin-guardar]` / `lote <file>`: Prospecting & bounded-budget company evaluation.
+- `python -m opus_auspex investigar "Company"` / `evaluar "Company" [--sin-guardar]`: Single-company research & scoring.
+- `python -m opus_auspex reverificar [--sin-guardar]`: Check favorite company offers + delta-reverify stale favorites.
+- `python -m opus_auspex keywords [--recalcular]`: Deterministic skill matching against `config/keywords.yaml`.
+- `python -m opus_auspex informe [--hoy YYYY-MM-DD]`: Generate weekly Markdown summary in `data/informes/`.
+- `python -m opus_auspex web [--puerto 8000]`: Start local dashboard on `127.0.0.1` (no auth, never bind publicly).
+- `pytest -q`: Run offline test suite (`respx`-mocked HTTP).
+
+## Key Local Data & Web Surfaces
+
+- **SQLite DB**: `data/agente.sqlite` (main summary view: `v_resumen`; tables: `empresas`, `evaluaciones`, `subnotas`, `fuentes`, `ofertas`, `candidaturas`, `ejecuciones`, `triaje_empresas`, `triaje_ofertas`, `oferta_keywords`).
+- **Web Routes (`127.0.0.1:8000`)**: `/`, `/triaje`, `/preferencias`, `/keywords`, `/candidaturas`, `/ofertas/pegar`, `/comparar`, `/informe`, `/recordatorios`, `/ejecuciones`, `/exportar.csv`, `/exportar.xlsx`.

@@ -69,7 +69,7 @@ def test_manda_authorization_y_modelo_y_devuelve_tokens() -> None:
     cuerpo = json.loads(peticion.content)
     assert cuerpo["model"] == MODELO
     assert cuerpo["temperature"] == 0
-    assert cuerpo["top_p"] == 1
+    assert "top_p" not in cuerpo
     assert cuerpo["messages"][0]["role"] == "system"
     assert cuerpo["messages"][1] == {"role": "user", "content": "CONTEXTO DE PRUEBA"}
 
@@ -188,7 +188,7 @@ def test_inyectar_el_esquema_es_una_opcion_explicita() -> None:
 
 
 def test_no_duplica_el_esquema_si_el_prompt_ya_lo_trae() -> None:
-    esquema = {"$id": "https://opus_auspex.local/schemas/ficha_empresa.v2.json", "$defs": {}}
+    esquema = {"$id": "https://opus-auspex.local/schemas/ficha_empresa.v2.json", "$defs": {}}
     prompt = PROMPT + "\n```json\n" + json.dumps(esquema) + "\n```\n"
 
     sistema = cliente(prompt_sistema=prompt, inyectar_esquema=True).mensajes("contexto")[0][
@@ -250,3 +250,106 @@ def test_la_reparacion_no_reenvia_un_turno_vacio() -> None:
         and not mensaje.get("tool_calls")
     ]
     assert vacios == []
+
+
+@respx.mock
+def test_reintenta_429_respetando_retry_after() -> None:
+    esperas: list[float] = []
+    ruta = respx.post(URL).mock(
+        side_effect=[
+            httpx.Response(429, headers={"Retry-After": "3"}, text="rate limit"),
+            httpx.Response(200, json=respuesta_chat(json.dumps(ficha_ficticia()))),
+        ]
+    )
+
+    respuesta = cliente(esperar=esperas.append).pedir_ficha("contexto")
+
+    assert ruta.call_count == 2
+    assert esperas == [3.0]
+    assert respuesta.datos["empresa"] == ficha_ficticia()["empresa"]
+
+
+@respx.mock
+def test_reintenta_503_con_backoff_exponencial_y_propaga_al_agotar() -> None:
+    esperas: list[float] = []
+    ruta = respx.post(URL).mock(return_value=httpx.Response(503, text="saturado"))
+
+    with pytest.raises(ErrorHTTPModelo) as fallo:
+        cliente(max_reintentos_http=2, backoff_base_seg=2.0, esperar=esperas.append).pedir_ficha(
+            "contexto"
+        )
+
+    assert ruta.call_count == 3
+    assert esperas == [2.0, 4.0]
+    assert fallo.value.estado == 503
+
+
+@respx.mock
+def test_response_format_solo_se_manda_sin_herramientas() -> None:
+    ruta = respx.post(URL).mock(
+        return_value=httpx.Response(200, json=respuesta_chat(json.dumps(ficha_ficticia())))
+    )
+    sujeto = cliente(response_format="json_object")
+
+    sujeto.pedir_turno([{"role": "user", "content": "hola"}])
+    cuerpo_sin_tools = json.loads(ruta.calls[0].request.content)
+    assert cuerpo_sin_tools["response_format"] == {"type": "json_object"}
+
+    sujeto.pedir_turno(
+        [{"role": "user", "content": "hola"}],
+        herramientas=[{"type": "function", "function": {"name": "leer_url"}}],
+    )
+    cuerpo_con_tools = json.loads(ruta.calls[1].request.content)
+    assert "response_format" not in cuerpo_con_tools
+
+
+def test_desde_entorno_lee_response_format_y_permite_omitir_muestreo() -> None:
+    construido = ClienteModelo.desde_entorno(
+        {
+            "LLM_API_KEY": CLAVE,
+            "LLM_BASE_URL": BASE,
+            "LLM_MODEL_EXTRACCION": MODELO,
+            "LLM_RESPONSE_FORMAT": "json_object",
+            "LLM_TEMPERATURE": "none",
+            "LLM_TOP_P": "omitir",
+        }
+    )
+
+    assert construido.response_format == "json_object"
+    assert construido.temperature is None
+    assert construido.top_p is None
+
+
+@respx.mock
+def test_omite_temperature_y_top_p_cuando_son_none() -> None:
+    ruta = respx.post(URL).mock(
+        return_value=httpx.Response(200, json=respuesta_chat(json.dumps(ficha_ficticia())))
+    )
+
+    cliente(temperature=None, top_p=None).pedir_turno(
+        [{"role": "user", "content": "hola"}]
+    )
+
+    cuerpo = json.loads(ruta.calls[0].request.content)
+    assert "temperature" not in cuerpo
+    assert "top_p" not in cuerpo
+
+
+@respx.mock
+def test_endpoint_local_funciona_sin_api_key() -> None:
+    url_local = "http://127.0.0.1:11434/v1/chat/completions"
+    ruta = respx.post(url_local).mock(
+        return_value=httpx.Response(200, json=respuesta_chat(json.dumps(ficha_ficticia())))
+    )
+
+    construido = ClienteModelo.desde_entorno(
+        {
+            "LLM_BASE_URL": "http://127.0.0.1:11434/v1",
+            "LLM_MODEL_EXTRACCION": "modelo-local",
+        }
+    )
+    respuesta = construido.pedir_ficha("contexto")
+
+    assert ruta.call_count == 1
+    assert "authorization" not in ruta.calls[0].request.headers
+    assert respuesta.datos["empresa"] == ficha_ficticia()["empresa"]

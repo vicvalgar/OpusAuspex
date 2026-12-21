@@ -73,6 +73,7 @@ from ..ofertas import filtro as filtro_mod
 from ..ofertas import guardar as guardar_mod
 from ..ofertas import ingesta as ingesta_mod
 from ..ofertas import keywords as keywords_ofertas
+from ..ofertas import limpieza as limpieza_mod
 from . import candidaturas as candidaturas_mod
 from . import comparar as comparar_mod
 from . import detalle as detalle_mod
@@ -254,6 +255,8 @@ def crear_app(
         código: aquí no se fija ningún número de negocio.
         """
         criterios = config.cargar_criterios(archivo_criterios)
+        dias_recientes = config.cargar_verificacion(archivo_criterios).archivar_ofertas_dias
+        hoy_actual = fecha_de_hoy()
         # Los alias del filtro por ubicación («usa» -> «United States») también
         # son criterios: viven en `config/criterios.yaml` y no en el código.
         alias_de_ubicacion = config.cargar_alias_de_ubicacion(archivo_criterios)
@@ -262,7 +265,11 @@ def crear_app(
         return Vista(
             todas=todas,
             filas=ranking.filtrar(
-                todas, filtros, alias_de_ubicacion=alias_de_ubicacion
+                todas,
+                filtros,
+                alias_de_ubicacion=alias_de_ubicacion,
+                hoy=hoy_actual,
+                dias_recientes=dias_recientes,
             ),
             filtros=filtros,
             criterios=criterios,
@@ -565,9 +572,13 @@ def crear_app(
                 "empresa": empresa,
                 "ofertas": candidaturas_mod.ofertas_de_empresa(base, empresa.id),
                 "estados": candidaturas_mod.ESTADOS,
+                "canales": candidaturas_mod.CANALES,
+                "tipos_evento": candidaturas_mod.ETIQUETAS_EVENTO,
                 "valores": valores,
                 "errores": errores,
                 "volver": "/candidaturas",
+                "candidatura_id": None,
+                "eventos": (),
             },
         )
 
@@ -592,9 +603,13 @@ def crear_app(
                     base, candidatura.empresa_id
                 ),
                 "estados": candidaturas_mod.ESTADOS,
+                "canales": candidaturas_mod.CANALES,
+                "tipos_evento": candidaturas_mod.ETIQUETAS_EVENTO,
                 "valores": valores if valores is not None else candidatura.como_valores(),
                 "errores": errores,
                 "volver": f"/candidaturas/{candidatura.id}",
+                "candidatura_id": candidatura.id,
+                "eventos": candidaturas_mod.leer_eventos(base, candidatura.id),
             },
         )
 
@@ -602,12 +617,17 @@ def crear_app(
     def lista_candidaturas(
         request: Request, base: sqlite3.Connection = Depends(conexion)
     ) -> HTMLResponse:
-        """Seguimiento: todas las candidaturas con su estado y su próximo paso.
-
-        `docs/03_WEB_LOCAL.md` pide el aviso de próximos pasos vencidos en esta
-        vista: es la lista de lo que hay que hacer, y va antes que la tabla.
-        """
-        filas = candidaturas_mod.leer_candidaturas(base)
+        """Seguimiento: tabla o Kanban con embudo, alertas y próximos pasos."""
+        incluir_archivadas = (
+            request.query_params.get("archivadas") or ""
+        ).casefold() in ranking.VERDADEROS
+        vista = (request.query_params.get("vista") or "tabla").strip().lower()
+        if vista not in ("tabla", "kanban"):
+            vista = "tabla"
+        filas = candidaturas_mod.leer_candidaturas(
+            base, incluir_archivadas=incluir_archivadas
+        )
+        dia_hoy = fecha_de_hoy()
         return plantillas.TemplateResponse(
             request=request,
             name="candidaturas.html",
@@ -616,8 +636,59 @@ def crear_app(
                 "estados": candidaturas_mod.ESTADOS,
                 "resumen": candidaturas_mod.resumen(filas),
                 "texto_vacio": candidaturas_mod.VACIO,
-                "vencidos": informe.vencidos(base, hoy=fecha_de_hoy()),
+                "vencidos": informe.vencidos(base, hoy=dia_hoy),
+                "incluir_archivadas": incluir_archivadas,
+                "archivadas_count": candidaturas_mod.contar_archivadas(base),
+                "vista": vista,
+                "columnas_kanban": candidaturas_mod.agrupar_por_estado(filas),
+                "embudo": candidaturas_mod.calcular_embudo(filas),
+                "sin_respuesta": candidaturas_mod.candidaturas_sin_respuesta(
+                    filas, hoy=dia_hoy
+                ),
             },
+        )
+
+    @app.get("/candidaturas/calendario.ics")
+    def calendario_candidaturas(
+        base: sqlite3.Connection = Depends(conexion),
+    ) -> Response:
+        """Exporta próximos pasos y fechas límite activas en formato iCalendar (.ics)."""
+        contenido = candidaturas_mod.generar_ics(base, hoy=fecha_de_hoy())
+        return Response(
+            content=contenido.encode("utf-8"),
+            media_type="text/calendar; charset=utf-8",
+            headers={
+                "Content-Disposition": 'attachment; filename="opus-auspex-seguimiento.ics"'
+            },
+        )
+
+    @app.post("/candidaturas/{candidatura_id}/archivar")
+    async def archivar_candidatura(candidatura_id: int, request: Request) -> Response:
+        """Archiva o restaura una candidatura para mantener la lista despejada."""
+        datos = await formularios.leer_formulario(request)
+        restaurar = (datos.get("accion") or "").strip().lower() == "restaurar"
+        with conexion_escritura() as base:
+            limpieza_mod.marcar_candidatura_archivada(
+                base, candidatura_id, archivada=not restaurar
+            )
+        return RedirectResponse(
+            formularios.destino(datos.get("volver"), "/candidaturas"),
+            status_code=303,
+        )
+
+    @app.post("/ofertas/{oferta_id}/archivar")
+    async def archivar_oferta(oferta_id: int, request: Request) -> Response:
+        """Archiva (o restaura) una oferta desde la ficha de empresa."""
+        datos = await formularios.leer_formulario(request)
+        restaurar = (datos.get("accion") or "").strip().lower() == "restaurar"
+        caducada = (datos.get("caducada") or "").strip() == "1"
+        with conexion_escritura() as base:
+            limpieza_mod.marcar_oferta_archivada(
+                base, oferta_id, archivada=not restaurar, caducada=caducada
+            )
+        return RedirectResponse(
+            formularios.destino(datos.get("volver"), "/"),
+            status_code=303,
         )
 
     @app.get("/informe", response_class=HTMLResponse)
@@ -1018,6 +1089,53 @@ def crear_app(
                 )
         return RedirectResponse("/candidaturas", status_code=303)
 
+    @app.get("/candidaturas/{candidatura_id}/preparar", response_class=HTMLResponse)
+    def preparar_candidatura(
+        request: Request,
+        candidatura_id: int,
+        base: sqlite3.Connection = Depends(conexion),
+    ) -> Response:
+        """Hoja de preparación con citas verificadas, match CV y timeline."""
+        prep = candidaturas_mod.construir_preparacion(base, candidatura_id)
+        if prep is None:
+            return plantillas.TemplateResponse(
+                request=request,
+                name="candidatura_no_encontrada.html",
+                context={"candidatura_id": candidatura_id},
+                status_code=404,
+            )
+        return plantillas.TemplateResponse(
+            request=request,
+            name="candidatura_preparar.html",
+            context={"prep": prep},
+        )
+
+    @app.post("/candidaturas/{candidatura_id}/evento")
+    async def crear_evento_candidatura(
+        candidatura_id: int, request: Request
+    ) -> Response:
+        """Añade un hito manual al historial de la candidatura."""
+        datos = await formularios.leer_formulario(request)
+        with conexion_escritura() as base:
+            try:
+                creado = candidaturas_mod.registrar_evento(
+                    base,
+                    candidatura_id,
+                    tipo=datos.get("tipo") or "nota",
+                    nota=datos.get("nota"),
+                    fecha=datos.get("fecha"),
+                )
+            except ValueError:
+                creado = None
+            if creado is None:
+                return plantillas.TemplateResponse(
+                    request=request,
+                    name="candidatura_no_encontrada.html",
+                    context={"candidatura_id": candidatura_id},
+                    status_code=404,
+                )
+        return RedirectResponse(f"/candidaturas/{candidatura_id}", status_code=303)
+
     @app.get("/candidaturas/{candidatura_id}", response_class=HTMLResponse)
     def editar_candidatura(
         request: Request,
@@ -1221,6 +1339,7 @@ def crear_app(
         "con_oferta",
         "nov_may",
         "idioma_ok",
+        "recientes",
     )
 
     @app.get("/triaje", response_class=HTMLResponse)
@@ -1241,9 +1360,14 @@ def crear_app(
         filtro_con_oferta = request.query_params.get("con_oferta") == "1"
         filtro_nov_may = request.query_params.get("nov_may") == "1"
         filtro_idioma = request.query_params.get("idioma_ok") == "1"
+        filtro_recientes = request.query_params.get("recientes") == "1"
         fijar_raw = request.query_params.get("fijar_empresa", "")
         empresa_fijada = int(fijar_raw) if fijar_raw.isdigit() else None
         oferta_saltada = request.query_params.get("oferta_saltada") == "1"
+        oferta_archivada = request.query_params.get("oferta_archivada") == "1"
+
+        dias_recientes = config.cargar_verificacion(archivo_criterios).archivar_ofertas_dias
+        hoy_iso = fecha_de_hoy().isoformat()
 
         tarjeta = triaje.obtener_siguiente_tarjeta(
             base,
@@ -1258,16 +1382,43 @@ def crear_app(
             filtro_con_oferta=filtro_con_oferta,
             filtro_nov_may=filtro_nov_may,
             filtro_idioma=filtro_idioma,
-            hoy_iso=fecha_de_hoy().isoformat(),
+            filtro_recientes=filtro_recientes,
+            dias_recientes=dias_recientes,
+            hoy_iso=hoy_iso,
             empresa_fijada=empresa_fijada,
         )
-        conteos_presets = triaje.contar_presets(base)
+        conteos_presets = triaje.contar_presets(
+            base, dias_recientes=dias_recientes, hoy_iso=hoy_iso
+        )
+        if tarjeta is not None:
+            total_pendientes = tarjeta.total_pendientes
+            total_recientes = tarjeta.total_recientes
+            votadas_hoy = tarjeta.votadas_hoy
+        else:
+            total_pendientes = 0
+            total_recientes = triaje.contar_pendientes_recientes(
+                base,
+                filtro_sevilla=filtro_sevilla,
+                filtro_remoto=filtro_remoto,
+                filtro_europa=filtro_europa,
+                filtro_datos=filtro_datos,
+                filtro_practicas=filtro_practicas,
+                filtro_primer_empleo=filtro_primer_empleo,
+                filtro_sin_senior=filtro_sin_senior,
+                filtro_con_oferta=filtro_con_oferta,
+                filtro_nov_may=filtro_nov_may,
+                filtro_idioma=filtro_idioma,
+                dias_recientes=dias_recientes,
+                hoy_iso=hoy_iso,
+            )
+            votadas_hoy = triaje.contar_votadas_hoy(base, hoy_iso=hoy_iso)
 
         def _url_filtro(**cambios: Any) -> str:
             params = dict(request.query_params)
             # Quitar estado transitorio al cambiar filtros para empezar limpios
             params.pop("fijar_empresa", None)
             params.pop("oferta_saltada", None)
+            params.pop("oferta_archivada", None)
             if any(k in cambios for k in _CLAVES_FILTRO_TRIAJE):
                 params.pop("saltadas", None)
             for k, v in cambios.items():
@@ -1296,8 +1447,14 @@ def crear_app(
                 "filtro_con_oferta": filtro_con_oferta,
                 "filtro_nov_may": filtro_nov_may,
                 "filtro_idioma": filtro_idioma,
+                "filtro_recientes": filtro_recientes,
+                "dias_recientes": dias_recientes,
+                "total_pendientes": total_pendientes,
+                "total_recientes": total_recientes,
+                "votadas_hoy": votadas_hoy,
                 "conteos_presets": conteos_presets,
                 "oferta_saltada": oferta_saltada,
+                "oferta_archivada": oferta_archivada,
                 "url_filtro": _url_filtro,
             },
         )
@@ -1372,6 +1529,35 @@ def crear_app(
         if empresa_id_str.isdigit():
             partes.append(f"fijar_empresa={empresa_id_str}")
             partes.append("oferta_saltada=1")
+
+        destino = f"/triaje?{'&'.join(partes)}" if partes else "/triaje"
+        return RedirectResponse(destino, status_code=303)
+
+    @app.post("/triaje/archivar-oferta")
+    async def archivar_oferta_triaje(request: Request) -> Response:
+        """Marca la oferta actual como cerrada/caducada y la archiva sin descartar la empresa."""
+        datos = await formularios.leer_formulario(request)
+        oferta_id_str = datos.get("oferta_id", "")
+        empresa_id_str = datos.get("empresa_id", "")
+        saltadas_str = datos.get("saltadas") or ""
+
+        partes = []
+        if saltadas_str:
+            partes.append(f"saltadas={saltadas_str}")
+        for clave in _CLAVES_FILTRO_TRIAJE:
+            if datos.get(clave) == "1":
+                partes.append(f"{clave}=1")
+
+        if oferta_id_str.isdigit():
+            with conexion_escritura() as base:
+                ahora_iso = datetime.now(timezone.utc).isoformat()
+                triaje.archivar_oferta_triaje(
+                    base, int(oferta_id_str), caducada=True, ahora_iso=ahora_iso
+                )
+
+        if empresa_id_str.isdigit():
+            partes.append(f"fijar_empresa={empresa_id_str}")
+            partes.append("oferta_archivada=1")
 
         destino = f"/triaje?{'&'.join(partes)}" if partes else "/triaje"
         return RedirectResponse(destino, status_code=303)

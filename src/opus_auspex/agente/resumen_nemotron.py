@@ -15,9 +15,20 @@ from datetime import datetime, timezone
 from urllib.parse import quote_plus
 import httpx
 
+from opus_auspex.entorno import leer_env
+
 MODELO_NEMOTRON = "hf.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB:Q4_K_M"
-OLLAMA_API_URL = "http://127.0.0.1:11434/api/generate"
-OLLAMA_TAGS_URL = "http://127.0.0.1:11434/api/tags"
+OLLAMA_BASE_URL = "http://127.0.0.1:11434"
+OLLAMA_API_URL = f"{OLLAMA_BASE_URL}/api/generate"
+OLLAMA_TAGS_URL = f"{OLLAMA_BASE_URL}/api/tags"
+
+
+def configuracion_local() -> tuple[str, str]:
+    """Devuelve `(url_base, modelo)` desde `.env` con defaults retrocompatibles."""
+    variables = leer_env()
+    url_base = (variables.get("LOCAL_LLM_BASE_URL") or "").strip().rstrip("/") or OLLAMA_BASE_URL
+    modelo = (variables.get("LOCAL_LLM_MODEL") or "").strip() or MODELO_NEMOTRON
+    return url_base, modelo
 
 
 class ErrorNemotron(RuntimeError):
@@ -54,8 +65,9 @@ def limpiar_respuesta_nemotron(texto: str) -> str:
 
 def ollama_disponible(timeout: float = 2.0) -> bool:
     """Comprueba si el servidor local de Ollama está levantado."""
+    url_base, _ = configuracion_local()
     try:
-        r = httpx.get(OLLAMA_TAGS_URL, timeout=timeout)
+        r = httpx.get(f"{url_base}/api/tags", timeout=timeout)
         return r.status_code == 200
     except Exception:
         return False
@@ -111,7 +123,7 @@ def extraer_sedes_de_texto(texto: str) -> list[str]:
 def generar_resumen(
     conexion: sqlite3.Connection,
     empresa_id: int,
-    modelo: str = MODELO_NEMOTRON,
+    modelo: str | None = None,
     timeout: float = 40.0,
 ) -> DatosEnriquecidosNemotron | None:
     """Genera y almacena en SQLite un resumen enriquecido usando Nemotron en Ollama.
@@ -123,6 +135,10 @@ def generar_resumen(
     Lanza `ErrorNemotron` si el modelo no responde o devuelve vacío: sin dato no
     se guarda nada, porque rellenar con una suposición rompe la regla del proyecto.
     """
+    url_base, modelo_env = configuracion_local()
+    modelo = (modelo or "").strip() or modelo_env
+    url_api = f"{url_base}/api/generate"
+
     # 1. Comprobamos si ya existe en la base de datos
     fila_cache = conexion.execute(
         """
@@ -202,10 +218,10 @@ Resumen conciso en 2 viñetas:"""
     }
 
     try:
-        respuesta = httpx.post(OLLAMA_API_URL, json=payload, timeout=timeout)
+        respuesta = httpx.post(url_api, json=payload, timeout=timeout)
     except httpx.HTTPError as error:
         raise ErrorNemotron(
-            f"Ollama no responde en {OLLAMA_API_URL} ({type(error).__name__}). "
+            f"Ollama no responde en {url_api} ({type(error).__name__}). "
             f"Arranca Ollama y comprueba que el modelo {modelo} está descargado."
         ) from error
 

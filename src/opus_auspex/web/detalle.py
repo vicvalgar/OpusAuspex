@@ -116,10 +116,12 @@ ORDER BY id
 SQL_OFERTAS = """
 SELECT id, empresa_id, titulo, tipo_titulo, url, ciudad, modalidad,
        distancia_min, estado, fecha_publicacion, fecha_limite,
-       empleador, empleador_cita, publicada_por_agencia
+       empleador, empleador_cita, publicada_por_agencia,
+       COALESCE(archivada, 0) AS archivada
 FROM ofertas
 WHERE empresa_id IN ({marcas})
 ORDER BY
+  COALESCE(archivada, 0) ASC,
   CASE WHEN estado = 'Activa' THEN 0 ELSE 1 END,
   date(fecha_limite) IS NULL,
   date(fecha_limite),
@@ -274,6 +276,7 @@ class OfertaDetalle:
     empleador: str | None = None
     empleador_cita: str | None = None
     publicada_por_agencia: bool = False
+    archivada: bool = False
     keywords: tuple[KeywordDetectada, ...] = ()
 
     @property
@@ -515,6 +518,7 @@ def _ofertas(
             empleador=fila["empleador"],
             empleador_cita=fila["empleador_cita"],
             publicada_por_agencia=bool(fila["publicada_por_agencia"]),
+            archivada=bool(fila["archivada"]),
             keywords=mapa_kw.get(int(fila["id"]), ()),
         )
         for fila in filas

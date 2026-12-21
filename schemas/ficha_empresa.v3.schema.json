@@ -1,0 +1,109 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://opus-auspex.local/schemas/ficha_empresa.v3.json",
+  "title": "Ficha de empresa (v3 genérica)",
+  "description": "Versión genérica del esquema sin acoplamientos geográficos fijos. Compatible con v2 mediante workia.agente.esquema_compat.",
+  "type": "object",
+  "required": [
+    "empresa",
+    "fecha_consulta",
+    "tipo_objetivo",
+    "excluida",
+    "datos",
+    "subnotas",
+    "justificacion_nota"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "empresa": { "type": "string", "minLength": 2 },
+    "fecha_consulta": { "type": "string", "format": "date" },
+    "tipo_objetivo": { "enum": ["oferta", "prospeccion"] },
+    "excluida": { "type": "boolean" },
+    "motivo_exclusion": { "type": ["string", "null"] },
+    "datos": {
+      "type": "object",
+      "required": [
+        "sector",
+        "n_empleados",
+        "sede_objetivo",
+        "modalidad",
+        "distancia_min_origen",
+        "madurez_datos",
+        "practicas_programa",
+        "titulo_puesto"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "sector": { "$ref": "#/$defs/dato" },
+        "n_empleados": { "$ref": "#/$defs/dato" },
+        "sede_objetivo": { "$ref": "#/$defs/dato" },
+        "modalidad": { "$ref": "#/$defs/dato" },
+        "distancia_min_origen": { "$ref": "#/$defs/dato" },
+        "madurez_datos": { "$ref": "#/$defs/dato" },
+        "practicas_programa": { "$ref": "#/$defs/dato" },
+        "titulo_puesto": { "$ref": "#/$defs/dato" }
+      }
+    },
+    "subnotas": {
+      "type": "object",
+      "required": [
+        "madurez_datos_y_stack",
+        "reputacion_y_conflictos",
+        "salud_financiera"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "madurez_datos_y_stack": { "$ref": "#/$defs/subnota" },
+        "reputacion_y_conflictos": { "$ref": "#/$defs/subnota" },
+        "salud_financiera": { "$ref": "#/$defs/subnota" }
+      }
+    },
+    "justificacion_nota": { "type": "string" },
+    "notas": { "type": "array", "items": { "type": "string" } },
+    "datos_a_verificar_a_mano": { "type": "array", "items": { "type": "string" } }
+  },
+  "$defs": {
+    "fuente": {
+      "type": "object",
+      "required": ["url", "fecha", "cita"],
+      "additionalProperties": false,
+      "properties": {
+        "url": { "type": "string", "format": "uri" },
+        "fecha": { "type": "string", "format": "date" },
+        "cita": { "type": "string", "minLength": 10, "maxLength": 400 }
+      }
+    },
+    "dato": {
+      "type": "object",
+      "required": ["valor", "tipo", "confianza", "fuentes"],
+      "additionalProperties": false,
+      "properties": {
+        "valor": { "type": ["string", "number", "boolean", "null"] },
+        "tipo": { "enum": ["confirmado", "estimacion", "no_verificado"] },
+        "confianza": { "enum": ["Alta", "Media", "Baja"] },
+        "fuentes": { "type": "array", "items": { "$ref": "#/$defs/fuente" } },
+        "nota": { "type": ["string", "null"] }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "tipo": { "const": "no_verificado" } }, "required": ["tipo"] },
+          "then": { "properties": { "valor": { "const": "No verificado" }, "fuentes": { "maxItems": 0 } } }
+        },
+        {
+          "if": { "properties": { "tipo": { "enum": ["confirmado", "estimacion"] } }, "required": ["tipo"] },
+          "then": { "properties": { "fuentes": { "minItems": 1 } } }
+        }
+      ]
+    },
+    "subnota": {
+      "type": "object",
+      "required": ["nota", "evidencia"],
+      "additionalProperties": false,
+      "properties": {
+        "nota": { "type": "number", "minimum": 0, "maximum": 10 },
+        "evidencia": { "type": "string", "minLength": 10 },
+        "no_verificado": { "type": "boolean" }
+      }
+    }
+  }
+}

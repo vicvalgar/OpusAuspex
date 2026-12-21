@@ -22,6 +22,7 @@ Uso normal, sin inyectar nada: los valores por defecto son `time.monotonic` y
 
 from __future__ import annotations
 
+import threading
 import time
 from typing import Callable
 
@@ -42,6 +43,7 @@ class LimitadorPorDominio:
         intervalo_seg: float,
         reloj: Callable[[], float] = time.monotonic,
         esperar: Callable[[float], None] = time.sleep,
+        reservar_turno: bool | None = None,
     ) -> None:
         if intervalo_seg < 0:
             raise ValueError(
@@ -50,7 +52,9 @@ class LimitadorPorDominio:
         self._intervalo = float(intervalo_seg)
         self._reloj = reloj
         self._esperar = esperar
+        self._reservar_turno = (esperar is time.sleep) if reservar_turno is None else reservar_turno
         self._ultimo: dict[str, float] = {}
+        self._lock = threading.Lock()
 
     @property
     def intervalo_seg(self) -> float:
@@ -60,22 +64,32 @@ class LimitadorPorDominio:
     def esperar_turno(self, dominio: str) -> float:
         """Duerme lo necesario para respetar el intervalo y devuelve lo esperado.
 
-        Devolver los segundos esperados permite registrarlos en la ejecución sin
-        volver a medir el tiempo.
+        Seguro entre hilos: reserva la ventana de cada dominio bajo lock y
+        duerme fuera del lock cuando corresponde a dominios distintos.
         """
         clave = _normalizar(dominio)
-        ultimo = self._ultimo.get(clave)
-        esperado = 0.0
+        with self._lock:
+            ultimo = self._ultimo.get(clave)
+            ahora = self._reloj()
+            esperado = 0.0
+            if ultimo is not None:
+                restante = self._intervalo - (ahora - ultimo)
+                if restante > 0:
+                    esperado = restante
+                    if self._reservar_turno:
+                        # En producción con hilos reales reservamos la ventana futura
+                        # para que dos hilos no salgan a la vez al mismo dominio.
+                        self._ultimo[clave] = ahora + restante
+                elif self._reservar_turno:
+                    self._ultimo[clave] = ahora
+            elif self._reservar_turno:
+                self._ultimo[clave] = ahora
 
-        if ultimo is not None:
-            restante = self._intervalo - (self._reloj() - ultimo)
-            if restante > 0:
-                self._esperar(restante)
-                esperado = restante
-
-        # Se marca después de dormir: el turno consumido es el instante real de
-        # la petición, no el de la llegada.
-        self._ultimo[clave] = self._reloj()
+        if esperado > 0:
+            self._esperar(esperado)
+        if not self._reservar_turno:
+            with self._lock:
+                self._ultimo[clave] = self._reloj()
         return esperado
 
 

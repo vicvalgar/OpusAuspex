@@ -387,6 +387,7 @@ def test_el_registro_sigue_descubriendo_manfred() -> None:
 
     assert sorted(registro) == [
         "arbeitnow",
+        "ashby",
         "greenhouse",
         "himalayas",
         "jobicy",
@@ -394,6 +395,7 @@ def test_el_registro_sigue_descubriendo_manfred() -> None:
         "manfred",
         "monid",
         "remoteok",
+        "smartrecruiters",
         "tecnoempleo",
     ]
     assert registro["manfred"].modo == "json"

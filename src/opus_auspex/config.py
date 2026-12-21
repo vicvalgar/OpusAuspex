@@ -317,6 +317,8 @@ class Verificacion:
     reverificar_favoritas_cada_dias: int
     reverificar_nota_minima: float
     bloqueo_huerfano_minutos: int
+    archivar_ofertas_dias: int = 14
+    archivar_candidaturas_dias: int = 30
 
 
 @dataclass(frozen=True)
@@ -1216,6 +1218,12 @@ CLAVES_VERIFICACION_ENTERAS = (
 )
 
 
+CLAVES_VERIFICACION_OPCIONALES = (
+    ("archivar_ofertas_dias", 14),
+    ("archivar_candidaturas_dias", 30),
+)
+
+
 def cargar_verificacion(ruta: Path | None = None) -> Verificacion:
     """Carga el bloque `verificacion` de `config/criterios.yaml` (Fase 6b).
 
@@ -1247,6 +1255,23 @@ def cargar_verificacion(ruta: Path | None = None) -> Verificacion:
             )
         valores[clave] = valor
 
+    for clave, defecto in CLAVES_VERIFICACION_OPCIONALES:
+        if clave not in bloque:
+            valores[clave] = defecto
+            continue
+        valor = bloque[clave]
+        if isinstance(valor, bool) or not isinstance(valor, int):
+            raise ErrorConfiguracion(
+                f"'verificacion.{clave}' en {nombre} tiene que ser un número "
+                f"entero de días; llegó {valor!r}"
+            )
+        if valor <= 0:
+            raise ErrorConfiguracion(
+                f"'verificacion.{clave}' en {nombre} tiene que ser mayor que cero; "
+                f"llegó {valor!r}"
+            )
+        valores[clave] = valor
+
     nota_minima = _nota_de_verificacion(bloque, nombre)
 
     return Verificacion(
@@ -1254,6 +1279,8 @@ def cargar_verificacion(ruta: Path | None = None) -> Verificacion:
         reverificar_favoritas_cada_dias=valores["reverificar_favoritas_cada_dias"],
         reverificar_nota_minima=nota_minima,
         bloqueo_huerfano_minutos=valores["bloqueo_huerfano_minutos"],
+        archivar_ofertas_dias=valores["archivar_ofertas_dias"],
+        archivar_candidaturas_dias=valores["archivar_candidaturas_dias"],
     )
 
 

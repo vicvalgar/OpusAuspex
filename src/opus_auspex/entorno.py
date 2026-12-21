@@ -56,5 +56,26 @@ def leer_env(ruta: Path | None = None) -> dict[str, str]:
 
 
 def claves_faltantes(variables: dict[str, str]) -> list[str]:
-    """Nombra las claves obligatorias que están ausentes o vacías."""
-    return [clave for clave in CLAVES_OBLIGATORIAS if not variables.get(clave, "").strip()]
+    """Nombra las claves obligatorias que están ausentes o vacías.
+
+    Si `LLM_BASE_URL` apunta a un servidor local (`localhost`, `127.0.0.1`,
+    `::1`) o `LLM_ALLOW_NO_KEY=1`, `LLM_API_KEY` pasa a ser opcional.
+    """
+    from urllib.parse import urlparse
+
+    base_url = variables.get("LLM_BASE_URL", "").strip()
+    host = (urlparse(base_url).hostname or "").strip().lower()
+    es_local = host in {"localhost", "127.0.0.1", "::1"}
+    sin_clave = variables.get("LLM_ALLOW_NO_KEY", "").strip().lower() in {
+        "1",
+        "true",
+        "si",
+        "yes",
+    }
+    faltan: list[str] = []
+    for clave in CLAVES_OBLIGATORIAS:
+        if clave == "LLM_API_KEY" and (es_local or sin_clave):
+            continue
+        if not variables.get(clave, "").strip():
+            faltan.append(clave)
+    return faltan
