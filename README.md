@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/assets/logo.png" width="112" height="112" alt="OpusAuspex logo" />
+</p>
+
 # OpusAuspex
 
 **Evidence-first, local-first job and company research agent for Spain.**
@@ -8,7 +12,7 @@
 ![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-Jinja2%20%2B%20CSS-009688?logo=fastapi&logoColor=white)
 ![SQLite](https://img.shields.io/badge/SQLite-v__resumen-003B57?logo=sqlite&logoColor=white)
-![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 > *Auspex* (Latin: observer of omens) + *Opus* (work): a local Python & FastAPI assistant that gathers, filters, investigates, and scores companies and job offers across **Spain** (Data, Software, Cloud, Product, Design, or any custom profession and experience level) with **code-verified literal citations**, deterministic scoring, CV keyword matching, bi-weekly offer archiving, and a distraction-free local web dashboard.
 
@@ -132,4 +136,4 @@ All personal and regional settings can be edited either from **`/preferencias` i
 
 ## License
 
-MIT
+This project is licensed under the [MIT License](LICENSE).

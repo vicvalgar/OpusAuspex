@@ -26,3 +26,4 @@ INPUT_VICTOR/
 data/analizar_db.py
 scripts/ingest_input_victor.py
 scripts/ingest_spanishtoptech_mcp.py
+dist/

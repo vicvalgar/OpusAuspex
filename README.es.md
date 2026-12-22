@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/assets/logo.png" width="112" height="112" alt="Logo de OpusAuspex" />
+</p>
+
 # OpusAuspex
 
 **Agente local y basado en evidencia para buscar, verificar y puntuar empleo en España.**
@@ -8,7 +12,7 @@
 ![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-Jinja2%20%2B%20CSS-009688?logo=fastapi&logoColor=white)
 ![SQLite](https://img.shields.io/badge/SQLite-v__resumen-003B57?logo=sqlite&logoColor=white)
-![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 > *Auspex* (latín: observador de señales) + *Opus* (trabajo): herramienta local en Python y FastAPI que reúne, filtra, investiga y puntúa empresas y ofertas de empleo en **España** (Datos, Desarrollo de Software, Cloud/DevOps, Producto/Marketing, Diseño UX/UI o cualquier perfil y nivel que configures), exigiendo **citas literales verificadas en código**, puntuación determinista, cruce de keywords contra tu CV, limpieza automática cada 14 días y un panel web claro y sin ruido.
 
@@ -130,4 +134,4 @@ python -m opus_auspex web                         # Abre el panel local en 127.0
 
 ## Licencia
 
-MIT
+Este proyecto se distribuye bajo la [Licencia MIT](LICENSE).

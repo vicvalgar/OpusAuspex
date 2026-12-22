@@ -142,6 +142,7 @@ from .empresas import tanda as tanda_mod
 from .entorno import claves_faltantes, leer_env
 from .ofertas import correo as correo_ofertas
 from .ofertas import empleador as empleador_ofertas
+from .ofertas import importar_json as importar_json_ofertas
 from .ofertas import ingesta as ingesta_ofertas
 from .ofertas import keywords as keywords_ofertas
 from .ofertas import limpieza as limpieza_ofertas
@@ -4043,6 +4044,111 @@ def init(opciones: list[str]) -> int:
     return 0
 
 
+def importar_ofertas(opciones: list[str]) -> int:
+    """Importa ofertas desde un JSON externo (p. ej. Agensi Tools), filtra y guarda."""
+    sin_guardar = False
+    fuente: str | None = None
+    ruta_db: Path | None = None
+    ruta_archivo: Path | None = None
+
+    resto = list(opciones)
+    while resto:
+        opcion = resto.pop(0)
+        if opcion == "--sin-guardar":
+            sin_guardar = True
+        elif opcion == "--fuente":
+            if not resto:
+                print("Falta el nombre después de --fuente", file=sys.stderr)
+                return 2
+            fuente = resto.pop(0).strip() or None
+        elif opcion == "--db":
+            if not resto:
+                print("Falta la ruta después de --db", file=sys.stderr)
+                return 2
+            ruta_db = Path(resto.pop(0))
+        elif opcion.startswith("-"):
+            print(f"Opción desconocida en importar-ofertas: {opcion}", file=sys.stderr)
+            return 2
+        elif ruta_archivo is None:
+            ruta_archivo = Path(opcion)
+        else:
+            print(f"Sobra un argumento en importar-ofertas: {opcion}", file=sys.stderr)
+            return 2
+
+    if ruta_archivo is None:
+        print(
+            "Uso: opus-auspex importar-ofertas <archivo.json> [--fuente NOMBRE] [--sin-guardar] [--db RUTA]",
+            file=sys.stderr,
+        )
+        return 2
+
+    if not ruta_archivo.is_file():
+        print(f"No existe el archivo JSON: {ruta_archivo}", file=sys.stderr)
+        return 1
+
+    try:
+        criterios = config.cargar_criterios()
+        perfil = config.cargar_perfil()
+        agencias = config.cargar_agencias()
+    except (FileNotFoundError, config.ErrorConfiguracion) as exc:
+        print(f"No se pudo cargar la configuración: {exc}", file=sys.stderr)
+        return 1
+
+    try:
+        resultado = importar_json_ofertas.importar_archivo_json(ruta_archivo, fuente=fuente)
+    except (ValueError, json.JSONDecodeError, OSError) as exc:
+        print(f"No se pudo leer el archivo JSON: {exc}", file=sys.stderr)
+        return 1
+
+    filas = [
+        (oferta, clasificar(oferta, criterios=criterios, perfil=perfil))
+        for oferta in resultado.ofertas
+    ]
+    detecciones = [
+        detectar_agencia(
+            oferta.get("empresa"), oferta.get("descripcion"), agencias=agencias
+        )
+        for oferta, _ in filas
+    ]
+
+    utiles = sum(1 for _, c in filas if not c.descartada)
+    descartadas_filtro = len(filas) - utiles
+    print(
+        f"Importación JSON ({ruta_archivo.name}): {len(filas)} oferta(s) válidas, "
+        f"{len(resultado.descartes)} omitida(s) sin URL/título."
+    )
+    print(f"  Filtro determinista: {utiles} útil(es), {descartadas_filtro} descartada(s).")
+
+    if sin_guardar:
+        print("Ofertas no guardadas (--sin-guardar).")
+        return 0
+
+    preparadas = []
+    for (oferta, clasificacion), deteccion in zip(filas, detecciones):
+        datos = dict(oferta)
+        datos["tipo_titulo"] = clasificacion.tipo_titulo
+        datos["distancia_min"] = clasificacion.distancia_min
+        datos["publicada_por_agencia"] = 1 if deteccion.publicada_por_agencia else 0
+        datos["descartada"] = clasificacion.descartada
+        preparadas.append(datos)
+
+    conexion = db.preparar(ruta_db) if ruta_db is not None else abrir_base()
+    try:
+        guardado = guardar_ofertas(preparadas, conexion=conexion)
+    except OfertaInvalida as exc:
+        print(f"No se guardó ninguna oferta: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        conexion.close()
+
+    print(
+        f"Guardadas: {len(guardado.insertadas)} nueva(s), "
+        f"{len(guardado.actualizadas)} actualizada(s), "
+        f"{len(guardado.empresas_creadas)} empresa(s) nueva(s)."
+    )
+    return 0
+
+
 def mcp(opciones: list[str]) -> int:
     """Inicia el servidor MCP local de solo lectura sobre stdio."""
     from .mcp_server import servir_stdio
@@ -4100,6 +4206,8 @@ def main(argv: list[str] | None = None) -> int:
         return demo(opciones)
     if comando == "init":
         return init(opciones)
+    if comando == "importar-ofertas":
+        return importar_ofertas(opciones)
     if comando == "mcp":
         return mcp(opciones)
 
