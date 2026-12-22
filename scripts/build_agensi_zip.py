@@ -93,7 +93,12 @@ def _recopilar_archivos() -> list[tuple[Path, str]]:
                 rel = ruta.relative_to(RAIZ / "agensi_skill").as_posix()
                 pares.append((ruta, rel))
 
-    for archivo_raiz in ("pyproject.toml", "README.md", "llms.txt", ".env.example"):
+    agensi_readme = RAIZ / "agensi_skill" / "README.md"
+    if not agensi_readme.is_file():
+        raise FileNotFoundError(f"Falta {agensi_readme}")
+    pares.append((agensi_readme, "README.md"))
+
+    for archivo_raiz in ("pyproject.toml", "llms.txt", ".env.example", "LICENSE"):
         ruta = RAIZ / archivo_raiz
         if ruta.is_file():
             pares.append((ruta, archivo_raiz))
@@ -155,6 +160,15 @@ def _auditar_archivos(pares: list[tuple[Path, str]]) -> tuple[int, list[str]]:
                 frontmatter = texto[4:fin] if fin != -1 else ""
                 if "name:" not in frontmatter or "description:" not in frontmatter:
                     errores.append("SKILL.md debe declarar 'name:' y 'description:' en frontmatter.")
+
+        if rel == "README.md":
+            for prohibido, motivo in (
+                ("git clone", "No debe pedir 'git clone' en el paquete de Agensi"),
+                ("README.es.md", "Enlaza a README.es.md que no está en el paquete"),
+                ("docs/", "Enlaza a docs/ que no está en el paquete"),
+            ):
+                if prohibido in texto:
+                    errores.append(f"README.md del ZIP inválido: {motivo}.")
 
         for etiqueta, regex in PATRONES_SEGURIDAD:
             if regex.search(texto):
