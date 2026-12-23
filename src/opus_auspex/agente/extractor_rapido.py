@@ -15,11 +15,14 @@ la calcula siempre el código (`puntuacion.calcular_evaluacion`).
 from __future__ import annotations
 
 import hashlib
+import re
 import sqlite3
 import time
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from typing import Any
+
+import httpx
 
 from opus_auspex.agente.bucle import (
     RESULTADO_ERROR,
@@ -30,7 +33,11 @@ from opus_auspex.agente.bucle import (
 from opus_auspex.agente.contexto import Pagina
 from opus_auspex.agente.modelo import ClienteModelo, ErrorModelo, RespuestaInvalida
 from opus_auspex.agente.presupuesto import Consumo, Presupuesto
-from opus_auspex.config import Politica, Precios, cargar_fuentes, cargar_precios
+from opus_auspex.config import Criterios, Politica, Precios, cargar_fuentes, cargar_precios
+try:
+    from opus_auspex.tools import geo_osm
+except ImportError:
+    geo_osm = None  # type: ignore[assignment]
 from opus_auspex.tools.cache import ahora_utc
 from opus_auspex.tools.leer_url import (
     DescargaFallida,
@@ -40,7 +47,7 @@ from opus_auspex.tools.leer_url import (
     UrlNoPermitida,
     leer_url,
 )
-from opus_auspex.tools.limite import limitador_desde_politica
+from opus_auspex.tools.limite import LimitadorPorDominio, limitador_desde_politica
 from opus_auspex.tools.resolver_web_empresa import (
     ErrorBusqueda,
     buscar_urls_permitidas,
@@ -49,7 +56,13 @@ from opus_auspex.tools.resolver_web_empresa import (
 )
 from opus_auspex.tools.urls import UrlInvalida, dominio_empresa, dominio_permitido
 
-__all__ = ["construir_dossier_etiquetado", "investigar_rapido"]
+__all__ = [
+    "construir_dossier_etiquetado",
+    "investigar_rapido",
+    "preparar_paginas_empresa",
+    "resolver_geo_si_procede",
+    "seleccionar_parrafos_relevantes",
+]
 
 _MIN_CARACTERES_PORTADA = 220
 _MARCADORES_MURO = (
@@ -57,6 +70,80 @@ _MARCADORES_MURO = (
     "click the button below",
     "enable javascript",
     "verify you are human",
+)
+_UBICACIONES_GENERICAS = frozenset(
+    {
+        "spain",
+        "españa",
+        "espana",
+        "europe",
+        "europa",
+        "worldwide",
+        "global",
+        "remote",
+        "remoto",
+        "anywhere",
+        "eu",
+        "emea",
+        "latam",
+        "uk",
+        "usa",
+        "united states",
+    }
+)
+_RE_LOC_SITEMAP = re.compile(r"<loc>\s*(https?://[^<\s]+)\s*</loc>", re.IGNORECASE)
+_SENALES_PARRAFO = (
+    "emplead",
+    "employee",
+    "personas",
+    "profesionales",
+    "plantilla",
+    "team",
+    "equipo",
+    "data",
+    "datos",
+    "analytics",
+    "analítica",
+    "analitica",
+    "power bi",
+    "sql",
+    "python",
+    "machine learning",
+    "inteligencia artificial",
+    "prácticas",
+    "practicas",
+    "intern",
+    "beca",
+    "graduate",
+    "trainee",
+    "remoto",
+    "remote",
+    "híbrido",
+    "hibrido",
+    "hybrid",
+    "sevilla",
+    "aljarafe",
+    "cartuja",
+    "aerópolis",
+    "aeropolis",
+    "sede",
+    "oficina",
+    "ingresos",
+    "facturación",
+    "facturacion",
+    "ventas",
+    "millones",
+    "beneficio",
+    "rating",
+    "solven",
+    "sanción",
+    "sancion",
+    "multa",
+    "ere",
+    "cnmc",
+    "aepd",
+    "boe",
+    "judicial",
 )
 
 _PALABRAS_SENAL = (
@@ -97,6 +184,168 @@ def _puntuar_candidata(url: str) -> int:
     return sum(1 for palabra in _PALABRAS_SENAL if palabra in u)
 
 
+def seleccionar_parrafos_relevantes(texto: str, limite: int) -> str:
+    """Selecciona párrafos literales de mayor señal hasta `limite` caracteres.
+
+    Nunca reescribe ni altera el texto de un párrafo, así que la comprobación de
+    citas literales sigue funcionando al 100 %. Prioriza párrafos con datos de
+    plantilla, stack, prácticas, modalidad, sede, finanzas y sanciones; si sobra
+    hueco, añade el principio de la página para mantener contexto.
+    """
+    limpio = texto.strip()
+    if len(limpio) <= limite:
+        return limpio
+    parrafos = [p.strip() for p in limpio.split("\n") if len(p.strip()) >= 15]
+    if len(parrafos) <= 1:
+        return limpio[:limite].strip()
+
+    puntuados: list[tuple[int, int, str]] = []
+    for idx, parrafo in enumerate(parrafos):
+        bajo = parrafo.casefold()
+        score = sum(1 for senal in _SENALES_PARRAFO if senal in bajo)
+        if any(ch.isdigit() for ch in parrafo):
+            score += 1
+        # Pequeña ventaja al arranque para no perder qué hace la empresa.
+        if idx < 2:
+            score += 1
+        puntuados.append((-score, idx, parrafo))
+
+    elegidos: list[tuple[int, str]] = []
+    total = 0
+    for neg_score, idx, parrafo in sorted(puntuados):
+        coste = len(parrafo) + (1 if elegidos else 0)
+        if total + coste <= limite:
+            elegidos.append((idx, parrafo))
+            total += coste
+        elif not elegidos:
+            return parrafo[:limite].strip()
+        if neg_score == 0 and total >= limite * 0.85:
+            break
+
+    elegidos.sort(key=lambda item: item[0])
+    return "\n".join(p for _, p in elegidos).strip()
+
+
+def resolver_geo_si_procede(
+    conexion: sqlite3.Connection,
+    *,
+    empresa_id: int | None,
+    empresa_nombre: str,
+    oferta: Mapping[str, object] | None = None,
+    ficha: Mapping[str, Any] | None = None,
+    criterios: Criterios | None = None,
+    politica: Politica | None = None,
+    cliente: httpx.Client | None = None,
+    limitador: LimitadorPorDominio | None = None,
+) -> float | None:
+    """Devuelve `minutos_coche` de OpenStreetMap (cacheado) si procede.
+
+    No hace peticiones HTTP cuando la modalidad es `Remoto`/`Extranjero` o la
+    ciudad es genérica (`Spain`, `Europe`, etc.), ni cuando ya existe fila en
+    `empresa_geo`.
+    """
+    if empresa_id is None or geo_osm is None:
+        return None
+    existente = geo_osm.leer_geo_empresa(conexion, empresa_id)
+    if existente is not None and existente.ok and existente.minutos_coche is not None:
+        return float(existente.minutos_coche)
+
+    modalidad = ""
+    ciudad = ""
+    if oferta:
+        modalidad = str(oferta.get("modalidad") or "").strip().casefold()
+        ciudad = str(oferta.get("ciudad") or "").strip()
+    if ficha and isinstance(ficha.get("datos"), Mapping):
+        datos = ficha["datos"]
+        if not modalidad:
+            m = datos.get("modalidad")
+            if isinstance(m, Mapping) and m.get("tipo") in ("confirmado", "estimacion"):
+                modalidad = str(m.get("valor") or "").strip().casefold()
+        if not ciudad:
+            for campo_sede in ("sede_objetivo", "sede_sevilla", "sede_local"):
+                s = datos.get(campo_sede)
+                if isinstance(s, Mapping) and s.get("tipo") in ("confirmado", "estimacion"):
+                    val = str(s.get("valor") or "").strip()
+                    if val and val != "No verificado":
+                        ciudad = val
+                        break
+
+    if modalidad in ("remoto", "extranjero"):
+        return None
+    if not ciudad or ciudad.casefold() in _UBICACIONES_GENERICAS:
+        return None
+    if existente is not None:
+        # Ya se intentó antes sin éxito: no repetir petición en cada pasada.
+        return None
+
+    try:
+        res = geo_osm.calcular_sede_y_distancia(
+            conexion,
+            empresa_id,
+            f"{empresa_nombre}, {ciudad}",
+            criterios=criterios,
+            politica=politica,
+            cliente=cliente,
+            limitador=limitador,
+        )
+        if res.ok and res.minutos_coche is not None:
+            return float(res.minutos_coche)
+    except Exception:
+        return None
+    return None
+
+
+def _candidatas_desde_sitemap(
+    web: str,
+    *,
+    politica: Politica,
+    cliente: httpx.Client | None,
+    limitador: LimitadorPorDominio,
+    dominios: set[str],
+    max_urls: int = 4,
+) -> list[str]:
+    """Fallback ligero a `/sitemap.xml` cuando portada da pocas rutas útiles."""
+    url_sm = web.rstrip("/") + "/sitemap.xml"
+    try:
+        if not dominio_permitido(
+            url_sm,
+            permitidos=politica.dominios_permitidos,
+            prohibidos=politica.dominios_prohibidos,
+            dominios_empresa=frozenset(dominios),
+        ):
+            return []
+        limitador.esperar_turno(dominio_empresa(url_sm))
+        propio = cliente is None
+        sesion = cliente or httpx.Client(
+            timeout=min(politica.timeout_seg, 10),
+            headers={"User-Agent": politica.user_agent},
+            follow_redirects=True,
+        )
+        try:
+            resp = sesion.get(url_sm)
+            if resp.status_code != 200 or "<loc>" not in resp.text.lower():
+                return []
+            raw_urls = _RE_LOC_SITEMAP.findall(resp.text[:200_000])
+        finally:
+            if propio:
+                sesion.close()
+    except Exception:
+        return []
+
+    puntuadas: list[tuple[int, str]] = []
+    vistas: set[str] = set()
+    for u in raw_urls:
+        if u in vistas or u.lower().endswith((".xml", ".pdf", ".jpg", ".png", ".webp")):
+            continue
+        score = _puntuar_candidata(u)
+        if score <= 0:
+            continue
+        vistas.add(u)
+        puntuadas.append((-score, u))
+    puntuadas.sort()
+    return [u for _, u in puntuadas[:max_urls]]
+
+
 def construir_dossier_etiquetado(
     empresa: str,
     paginas: Sequence[Pagina],
@@ -108,7 +357,9 @@ def construir_dossier_etiquetado(
 ) -> str:
     """Construye el prompt de usuario etiquetando cada fuente con `[FUENTE: URL]`.
 
-    El texto web va siempre como dato, nunca como instrucción.
+    Usa selección determinista de párrafos literales de alta señal para no
+    desperdiciar contexto en menús o avisos de cookies. El texto web va siempre
+    como dato, nunca como instrucción.
     """
     partes: list[str] = [
         f"Investiga la empresa '{empresa}' con fecha de consulta {fecha}.",
@@ -131,7 +382,8 @@ def construir_dossier_etiquetado(
         if presupuesto <= 200:
             break
         cabecera = f"[FUENTE: {pagina.url}]\n"
-        trozo = pagina.texto[: min(max_caracteres_por_pagina, presupuesto - len(cabecera) - 4)].strip()
+        cupo = min(max_caracteres_por_pagina, presupuesto - len(cabecera) - 4)
+        trozo = seleccionar_parrafos_relevantes(pagina.texto, cupo)
         if not trozo:
             continue
         bloque = cabecera + trozo + "\n\n"
@@ -144,10 +396,9 @@ def construir_dossier_etiquetado(
     return "\n".join(partes)
 
 
-def investigar_rapido(
+def preparar_paginas_empresa(
     empresa: str,
     *,
-    cliente: ClienteModelo,
     conexion: sqlite3.Connection,
     web_conocida: str | None = None,
     oferta: Mapping[str, object] | None = None,
@@ -155,27 +406,18 @@ def investigar_rapido(
     buscar_externo: bool = False,
     max_paginas_externas: int = 3,
     politica: Politica | None = None,
-    precios: Precios | None = None,
-    presupuesto: Presupuesto | None = None,
+    limitador: LimitadorPorDominio | None = None,
+    cliente_http: httpx.Client | None = None,
     esperar: Callable[[float], None] = time.sleep,
     ahora: Callable[[], datetime] = ahora_utc,
     resolver: Callable[..., str | None] = resolver_web_empresa,
     buscar_urls: Callable[..., list[str]] = buscar_urls_permitidas,
     leer: Callable[..., Lectura] = leer_url,
-) -> ResultadoInvestigacion:
-    """Ejecuta pre-descarga determinista (0 tokens) + 1 llamada JSON validada.
-
-    Si `buscar_externo=True`, añade hasta 2 consultas en DuckDuckGo HTML
-    filtradas estrictamente por allowlist (oficiales + prensa) y `robots.txt`
-    para aportar evidencia real de reputación, finanzas y datos.
-    """
+    usar_sitemap: bool = False,
+) -> tuple[str | None, list[Pagina], list[str]]:
+    """Fase I/O pura (0 tokens): resuelve web, descarga internas/externas y filtra."""
     politica = politica or cargar_fuentes()
-    precios = precios or cargar_precios()
-    presupuesto = presupuesto or Presupuesto.desde_precios(precios)
-    limitador = limitador_desde_politica(politica, esperar=esperar)
-    inicio = ahora()
-    prompt_hash = hashlib.sha256(cliente.prompt_sistema.encode("utf-8")).hexdigest()
-
+    limitador = limitador or limitador_desde_politica(politica, esperar=esperar)
     avisos: list[str] = []
     paginas: list[Pagina] = []
     dominios: set[str] = set()
@@ -183,6 +425,7 @@ def investigar_rapido(
     web = web_conocida
     if not web:
         try:
+            extra_res = {"cliente": cliente_http} if cliente_http is not None and resolver is resolver_web_empresa else {}
             web = resolver(
                 empresa,
                 politica=politica,
@@ -190,6 +433,7 @@ def investigar_rapido(
                 limitador=limitador,
                 esperar=esperar,
                 ahora=ahora,
+                **extra_res,
             )
         except (ErrorBusqueda, UrlInvalida) as exc:
             avisos.append(f"no se pudo resolver la web: {exc}")
@@ -203,6 +447,7 @@ def investigar_rapido(
 
     def descargar(url: str) -> Lectura | None:
         try:
+            extra_leer = {"cliente": cliente_http} if cliente_http is not None and leer is leer_url else {}
             return leer(
                 url,
                 conexion=conexion,
@@ -211,13 +456,13 @@ def investigar_rapido(
                 limitador=limitador,
                 esperar=esperar,
                 ahora=ahora,
+                **extra_leer,
             )
         except (DescargaFallida, TextoNoExtraible, RobotsDeniega, UrlNoPermitida, UrlInvalida) as exc:
             avisos.append(f"{url}: {exc}")
             return None
 
     urls_pendientes: list[str] = []
-    # Si hay una oferta con URL permitida (no LinkedIn), intentar incluirla.
     url_oferta = str(oferta.get("url") or "").strip() if oferta else ""
     if url_oferta:
         try:
@@ -240,8 +485,6 @@ def investigar_rapido(
             )
             urls_pendientes.extend(candidatas[: max(0, max_paginas - 1)])
         else:
-            # Portada caída o muro anti-bot (<220 ch): probar rutas alternativas
-            # de `config/fuentes.yaml` (`/es/`, `/es-es/`, `/contacto`...).
             raiz = web.rstrip("/")
             for ruta in politica.rutas_de_entrada:
                 alt = descargar(raiz + ruta)
@@ -263,14 +506,31 @@ def investigar_rapido(
         if extra is not None and _es_pagina_util(extra.texto):
             paginas.append(Pagina(url=extra.url, texto=extra.texto))
 
-    # Búsqueda externa determinista (0 tokens) en dominios de la allowlist
-    # para cubrir reputación/conflictos, finanzas y madurez de datos.
+    # Fallback opcional a sitemap.xml cuando portada dejó pocas páginas útiles.
+    if usar_sitemap and web and len(paginas) < 3:
+        for su in _candidatas_desde_sitemap(
+            web,
+            politica=politica,
+            cliente=cliente_http,
+            limitador=limitador,
+            dominios=dominios,
+            max_urls=max(1, max_paginas - len(paginas)),
+        ):
+            if len(paginas) >= max_paginas:
+                break
+            if any(p.url == su for p in paginas):
+                continue
+            extra = descargar(su)
+            if extra is not None and _es_pagina_util(extra.texto):
+                paginas.append(Pagina(url=extra.url, texto=extra.texto))
+
     if buscar_externo and max_paginas_externas > 0:
         ext_urls: list[str] = []
         consultas = (
             f'"{empresa}" (sancion OR ERE OR multa OR CNMC OR AEPD)',
             f'"{empresa}" (ingresos OR facturacion OR empleados OR datos OR "inteligencia artificial")',
         )
+        extra_busq = {"cliente": cliente_http} if cliente_http is not None and buscar_urls is buscar_urls_permitidas else {}
         for q in consultas:
             try:
                 encontradas = buscar_urls(
@@ -282,6 +542,7 @@ def investigar_rapido(
                     limitador=limitador,
                     esperar=esperar,
                     ahora=ahora,
+                    **extra_busq,
                 )
             except ErrorBusqueda as exc:
                 avisos.append(f"búsqueda externa ({q[:40]}): {exc}")
@@ -301,12 +562,73 @@ def investigar_rapido(
             extra = descargar(eu)
             if extra is None or not _es_pagina_util(extra.texto):
                 continue
-            # Evitar ruido de prensa/CNMC que no menciona realmente a la empresa.
             txt_cf = extra.texto.casefold()
             if claves_emp and not any(c in txt_cf for c in claves_emp):
                 continue
             paginas.append(Pagina(url=extra.url, texto=extra.texto))
             ext_anadidas += 1
+
+    return web, paginas, avisos
+
+
+def investigar_rapido(
+    empresa: str,
+    *,
+    cliente: ClienteModelo,
+    conexion: sqlite3.Connection,
+    web_conocida: str | None = None,
+    oferta: Mapping[str, object] | None = None,
+    max_paginas: int = 6,
+    buscar_externo: bool = False,
+    max_paginas_externas: int = 3,
+    usar_sitemap: bool = False,
+    politica: Politica | None = None,
+    precios: Precios | None = None,
+    presupuesto: Presupuesto | None = None,
+    limitador: LimitadorPorDominio | None = None,
+    cliente_http: httpx.Client | None = None,
+    cliente_respaldo: ClienteModelo | None = None,
+    preparado: tuple[str | None, list[Pagina], list[str]] | None = None,
+    esperar: Callable[[float], None] = time.sleep,
+    ahora: Callable[[], datetime] = ahora_utc,
+    resolver: Callable[..., str | None] = resolver_web_empresa,
+    buscar_urls: Callable[..., list[str]] = buscar_urls_permitidas,
+    leer: Callable[..., Lectura] = leer_url,
+) -> ResultadoInvestigacion:
+    """Ejecuta pre-descarga determinista (0 tokens) + 1 llamada JSON validada.
+
+    Admite recibir `preparado=(web, paginas, avisos)` desde un pool paralelo de
+    prefetch I/O para mantener la GPU saturada. Si `cliente_respaldo` se indica
+    (p. ej. `reasoning_effort='low'`) y el cliente rápido (`'none'`) devuelve
+    una respuesta inválida, reintenta una vez con el respaldo.
+    """
+    politica = politica or cargar_fuentes()
+    precios = precios or cargar_precios()
+    presupuesto = presupuesto or Presupuesto.desde_precios(precios)
+    inicio = ahora()
+    prompt_hash = hashlib.sha256(cliente.prompt_sistema.encode("utf-8")).hexdigest()
+
+    if preparado is not None:
+        web, paginas, avisos = preparado
+    else:
+        web, paginas, avisos = preparar_paginas_empresa(
+            empresa,
+            conexion=conexion,
+            web_conocida=web_conocida,
+            oferta=oferta,
+            max_paginas=max_paginas,
+            buscar_externo=buscar_externo,
+            max_paginas_externas=max_paginas_externas,
+            usar_sitemap=usar_sitemap,
+            politica=politica,
+            limitador=limitador,
+            cliente_http=cliente_http,
+            esperar=esperar,
+            ahora=ahora,
+            resolver=resolver,
+            buscar_urls=buscar_urls,
+            leer=leer,
+        )
 
     if not paginas:
         return ResultadoInvestigacion(
@@ -339,7 +661,13 @@ def investigar_rapido(
     textos_por_url = {p.url: p.texto for p in paginas}
 
     try:
-        respuesta = cliente.pedir_ficha(dossier, textos_por_url=textos_por_url)
+        try:
+            respuesta = cliente.pedir_ficha(dossier, textos_por_url=textos_por_url)
+        except RespuestaInvalida:
+            if cliente_respaldo is None:
+                raise
+            avisos.append("fallback automático de reasoning_effort='none' a 'low'")
+            respuesta = cliente_respaldo.pedir_ficha(dossier, textos_por_url=textos_por_url)
     except RespuestaInvalida as exc:
         return ResultadoInvestigacion(
             empresa=empresa,

@@ -121,3 +121,39 @@ def test_tanda_ignora_placeholder_no_verificado(tmp_path: Path) -> None:
     cola = tanda_mod.empresas_sin_nota(con, tope=10, max_intentos=3)
     con.close()
     assert cola.empresas == ("Empresa Real",)
+
+
+def test_v7_criterios_remoto_y_selector_parrafos() -> None:
+    from opus_auspex.agente.extractor_rapido import seleccionar_parrafos_relevantes
+    from opus_auspex.agente.puntuacion import calcular_evaluacion, carga_desplazamiento
+    from opus_auspex.agente.segundo_pase import debe_ejecutar_segundo_pase
+    from opus_auspex.config import cargar_criterios
+
+    crit = cargar_criterios()
+    assert crit.min_criterios_para_nota == 3
+    assert carga_desplazamiento("Remoto", None, crit) == 10
+
+    ficha = {
+        "excluida": False,
+        "datos": {
+            "modalidad": {"valor": "Remoto", "tipo": "confirmado", "confianza": "Alta", "fuentes": [{"url": "https://ex.test", "fecha": "2026-12-23", "cita": "Trabajo remoto"}]},
+            "n_empleados": {"valor": 1500, "tipo": "confirmado", "confianza": "Alta", "fuentes": [{"url": "https://ex.test", "fecha": "2026-12-23", "cita": "1500 empleados"}]},
+            "practicas_programa": {"valor": "Sí", "tipo": "confirmado", "confianza": "Alta", "fuentes": [{"url": "https://ex.test", "fecha": "2026-12-23", "cita": "Programa prácticas"}]},
+        },
+        "subnotas": {
+            "madurez_datos_y_stack": {"nota": 8.0, "evidencia": "Equipo de datos."},
+            "reputacion_y_conflictos": {"nota": 0.0, "evidencia": "NV", "no_verificado": True},
+            "salud_financiera": {"nota": 0.0, "evidencia": "NV", "no_verificado": True},
+        },
+        "notas": [],
+    }
+    ev = calcular_evaluacion(ficha, crit, tipos_oferta_activa=("Válido",))
+    assert ev.criterios_verificados == 4
+    assert ev.nota_suficiente is True
+    ej, _ = debe_ejecutar_segundo_pase(ficha, mismo_modelo=True)
+    assert ej is False
+
+    largo = ("Texto de menú genérico. " * 12) + "\nEquipo de 1500 empleados con SQL y Power BI."
+    sel = seleccionar_parrafos_relevantes(largo, 120)
+    assert "Equipo de 1500 empleados con SQL y Power BI." in sel
+    assert sel in largo

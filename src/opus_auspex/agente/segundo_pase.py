@@ -150,14 +150,9 @@ def debe_ejecutar_segundo_pase(
     nota_provisional: float | None = None,
     umbral_nota: float = 6.5,
     umbral_cobertura: float = 0.30,
+    mismo_modelo: bool = False,
 ) -> tuple[bool, str]:
-    """Decide de forma determinista si merece la pena pagar el segundo pase.
-
-    Ejecuta siempre el verificador si hay exclusión, alertas en `notas`, o
-    evidencia en `reputacion_y_conflictos`. Si no hay ninguna señal de riesgo y
-    la cobertura es muy baja (< `umbral_cobertura`) con nota por debajo de
-    `umbral_nota`, lo omite para ahorrar coste del modelo fuerte.
-    """
+    """Decide de forma determinista si merece la pena ejecutar el segundo pase."""
     if ficha.get("excluida") is True:
         return True, "empresa marcada como excluida"
 
@@ -175,6 +170,12 @@ def debe_ejecutar_segundo_pase(
         rep = subnotas.get(CRITERIO_REPUTACION)
         if isinstance(rep, Mapping) and not rep.get("no_verificado"):
             return True, "reputacion_y_conflictos tiene evidencia verificada"
+
+    if mismo_modelo:
+        return (
+            False,
+            "segundo pase omitido: mismo modelo local sin alertas, exclusión ni evidencia de reputación",
+        )
 
     if nota_provisional is not None and nota_provisional >= umbral_nota:
         return True, f"nota provisional >= {umbral_nota}"
@@ -201,20 +202,14 @@ def segundo_pase(
     condicional: bool = False,
     cobertura_provisional: float | None = None,
     nota_provisional: float | None = None,
+    mismo_modelo: bool = False,
 ) -> ResultadoSegundoPase:
-    """Pide al modelo de verificación las correcciones de reputación y exclusión.
-
-    Nunca lanza por un fallo del modelo: devuelve `ResultadoSegundoPase` vacío con
-    el motivo en `error`. Con `condicional=True`, omite la llamada al modelo
-    fuerte cuando `debe_ejecutar_segundo_pase` determina que no aporta valor.
-    Con `conexion` registra la ejecución (`tipo = 'verificacion'`) y la
-    interacción (`rol = 'verificador'`) con el consumo real y el coste.
-    """
     if condicional:
         ejecutar, motivo = debe_ejecutar_segundo_pase(
             ficha,
             cobertura_provisional=cobertura_provisional,
             nota_provisional=nota_provisional,
+            mismo_modelo=mismo_modelo,
         )
         if not ejecutar:
             return ResultadoSegundoPase(

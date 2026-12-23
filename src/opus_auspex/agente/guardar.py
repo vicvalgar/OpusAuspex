@@ -53,7 +53,9 @@ from opus_auspex.agente.presupuesto import Consumo
 from opus_auspex.agente.puntuacion import DetalleCriterio, Evaluacion
 from opus_auspex.agente.validador import TIPOS_CON_CITA_OBLIGATORIA, validar_ficha
 from opus_auspex.config import (
+    CRITERIO_ACCESO,
     CRITERIO_DESPLAZAMIENTO,
+    CRITERIO_ESCALA,
     Criterios,
     Precios,
     cargar_criterios,
@@ -451,9 +453,11 @@ def _evidencia(ficha: Mapping[str, Any], entrada: DetalleCriterio) -> str | None
     """
     if entrada.criterio == CRITERIO_DESPLAZAMIENTO:
         return (
-            "calculada en código desde 'modalidad' y "
-            "'distancia_min_coche' con la matriz de config/criterios.yaml"
+            "calculada en código desde 'modalidad' y distancia "
+            "(ficha, OpenStreetMap/OSRM u oferta) con config/criterios.yaml"
         )
+    if entrada.criterio in (CRITERIO_ESCALA, CRITERIO_ACCESO):
+        return entrada.motivo or f"calculada en código ({entrada.criterio})"
     subnotas = ficha.get("subnotas")
     if isinstance(subnotas, Mapping):
         bruta = subnotas.get(entrada.criterio)

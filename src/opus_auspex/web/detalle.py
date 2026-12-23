@@ -74,9 +74,11 @@ TIPO_TEXTO = {
 #: Nombre legible de cada criterio de `subnotas`.
 CRITERIOS_TEXTO = {
     "madurez_datos_y_stack": "Madurez de datos y stack",
-    "reputacion_y_conflictos": "Reputación y conflictos",
-    "salud_financiera": "Salud financiera",
+    "acceso_junior_y_practicas": "Acceso junior y prácticas",
     "carga_desplazamiento": "Carga de desplazamiento",
+    "escala_y_solidez": "Escala y solidez",
+    "salud_financiera": "Salud financiera",
+    "reputacion_y_conflictos": "Reputación y conflictos",
 }
 
 SQL_EMPRESAS = """

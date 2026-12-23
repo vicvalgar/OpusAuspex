@@ -117,14 +117,30 @@ sectores_notas:
 
 puntuacion:
   pesos:
-    madurez_datos_y_stack: 35
-    reputacion_y_conflictos: 25
-    salud_financiera: 25
+    madurez_datos_y_stack: 25
+    acceso_junior_y_practicas: 20
     carga_desplazamiento: 15
+    escala_y_solidez: 15
+    salud_financiera: 15
+    reputacion_y_conflictos: 10
 
   criterios_futuros: [continuidad_tras_practicas, rotacion_it, relevo_generacional]
 
-  cobertura_minima_para_banda: 0.40
+  min_criterios_para_nota: 3
+  cobertura_minima_para_banda: 0.45
+
+  escala_y_solidez:
+    tramos:
+      - {min: 1000, nota: 9.5}
+      - {min: 250, nota: 8.0}
+      - {min: 100, nota: 6.5}
+      - {min: 0, nota: 4.0}
+
+  acceso_junior_y_practicas:
+    oferta_valida_y_practicas: 10.0
+    oferta_valida_o_practicas: 8.0
+    oferta_relacionada: 6.5
+    sin_acceso_conocido: 2.0
 
   confianza_global:
     alta_desde: 0.80

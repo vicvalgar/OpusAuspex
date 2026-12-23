@@ -53,6 +53,13 @@ CRITERIOS_DEL_MODELO = (
     "salud_financiera",
 )
 CRITERIO_DESPLAZAMIENTO = "carga_desplazamiento"
+CRITERIO_ESCALA = "escala_y_solidez"
+CRITERIO_ACCESO = "acceso_junior_y_practicas"
+CRITERIOS_DE_CODIGO = (
+    CRITERIO_DESPLAZAMIENTO,
+    CRITERIO_ESCALA,
+    CRITERIO_ACCESO,
+)
 
 
 class ErrorConfiguracion(Exception):
@@ -241,6 +248,9 @@ class Criterios:
     #: descarta por alcance aunque la tabla de tiempos no la traiga: no tener
     #: minutos no es lo mismo que estar fuera del país.
     desplazamiento_fuera_de_alcance: tuple[str, ...]
+    min_criterios_para_nota: int = 3
+    escala_tramos: tuple[tuple[int, float], ...] = ()
+    acceso_notas: tuple[tuple[str, float], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -865,7 +875,7 @@ def cargar_criterios(ruta: Path | None = None) -> Criterios:
     pesos_brutos = _exigir_dict(_exigir(puntuacion, "pesos", nombre), "pesos", nombre)
 
     pesos = {str(k): float(v) for k, v in pesos_brutos.items()}
-    esperados = set(CRITERIOS_DEL_MODELO) | {CRITERIO_DESPLAZAMIENTO}
+    esperados = set(CRITERIOS_DEL_MODELO) | set(CRITERIOS_DE_CODIGO)
     if set(pesos) != esperados:
         raise ErrorConfiguracion(
             f"Los pesos de {nombre} deben ser exactamente {sorted(esperados)}; "
@@ -874,6 +884,33 @@ def cargar_criterios(ruta: Path | None = None) -> Criterios:
     total = sum(pesos.values())
     if abs(total - 100.0) > 0.01:
         raise ErrorConfiguracion(f"Los pesos de {nombre} suman {total}, deben sumar 100")
+
+    min_criterios = int(puntuacion.get("min_criterios_para_nota", 1))
+    if min_criterios < 1:
+        raise ErrorConfiguracion(
+            f"'puntuacion.min_criterios_para_nota' en {nombre} debe ser >= 1"
+        )
+
+    escala_tramos: list[tuple[int, float]] = []
+    escala_bloque = puntuacion.get("escala_y_solidez")
+    if isinstance(escala_bloque, dict):
+        tramos_brutos = _exigir_lista(
+            _exigir(escala_bloque, "tramos", nombre),
+            "puntuacion.escala_y_solidez.tramos",
+            nombre,
+        )
+        for idx_t, tramo in enumerate(tramos_brutos):
+            td = _exigir_dict(tramo, f"escala_y_solidez.tramos[{idx_t}]", nombre)
+            escala_tramos.append(
+                (int(_exigir(td, "min", nombre)), float(_exigir(td, "nota", nombre)))
+            )
+        escala_tramos.sort(key=lambda t: t[0], reverse=True)
+
+    acceso_notas: list[tuple[str, float]] = []
+    acceso_bloque = puntuacion.get("acceso_junior_y_practicas")
+    if isinstance(acceso_bloque, dict):
+        for clave_a, valor_a in acceso_bloque.items():
+            acceso_notas.append((str(clave_a), float(valor_a)))
 
     confianza = _exigir_dict(
         _exigir(puntuacion, "confianza_global", nombre), "confianza_global", nombre
@@ -960,6 +997,9 @@ def cargar_criterios(ruta: Path | None = None) -> Criterios:
         desplazamiento_ambito=ambito,
         desplazamiento_provincias=provincias,
         desplazamiento_fuera_de_alcance=fuera_de_alcance,
+        min_criterios_para_nota=min_criterios,
+        escala_tramos=tuple(escala_tramos),
+        acceso_notas=tuple(acceso_notas),
     )
 
 

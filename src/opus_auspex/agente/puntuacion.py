@@ -38,7 +38,9 @@ from typing import Any
 
 from opus_auspex.agente.validador import TIPOS_CON_CITA_OBLIGATORIA
 from opus_auspex.config import (
+    CRITERIO_ACCESO,
     CRITERIO_DESPLAZAMIENTO,
+    CRITERIO_ESCALA,
     CRITERIOS_DEL_MODELO,
     Criterios,
     cargar_criterios,
@@ -50,6 +52,8 @@ __all__ = [
     "Evaluacion",
     "calcular_evaluacion",
     "carga_desplazamiento",
+    "nota_acceso_junior",
+    "nota_escala_y_solidez",
     "ordenar_evaluaciones",
 ]
 
@@ -60,8 +64,9 @@ __all__ = [
 #: esto.
 TOTAL_PESOS = 100.0
 
-#: Modalidad que no aplica distancia: verano en el extranjero.
+#: Modalidades que no dependen de la distancia en coche.
 MODALIDAD_EXTRANJERO = "Extranjero"
+MODALIDAD_REMOTO = "Remoto"
 
 
 @dataclass(frozen=True)
@@ -85,6 +90,12 @@ class Evaluacion:
     banda: str
     excluida: bool
     criterios: tuple[DetalleCriterio, ...] = ()
+    nota_suficiente: bool = True
+
+    @property
+    def criterios_verificados(self) -> int:
+        """Número de criterios verificados que cuentan en la nota."""
+        return sum(1 for entrada in self.criterios if entrada.cuenta)
 
     @property
     def verificados(self) -> tuple[DetalleCriterio, ...]:
@@ -130,6 +141,9 @@ def carga_desplazamiento(
     if fila is None:
         return None
 
+    if modalidad == MODALIDAD_REMOTO:
+        return fila[0]
+
     if not isinstance(distancia_min, (int, float)) or isinstance(distancia_min, bool):
         return None
     distancia = float(distancia_min)
@@ -147,12 +161,66 @@ def carga_desplazamiento(
     return fila[columna]
 
 
+def nota_escala_y_solidez(
+    datos: Mapping[str, Any], criterios: Criterios
+) -> tuple[float | None, str | None]:
+    """Puntúa el tamaño de empresa desde `datos.n_empleados` (0 tokens)."""
+    bruto = _valor_verificado(datos, "n_empleados")
+    if bruto is None:
+        return None, "la plantilla (n_empleados) no está verificada"
+    try:
+        n = int(round(float(bruto)))
+    except (TypeError, ValueError):
+        return None, f"valor de n_empleados no numérico: {bruto!r}"
+    if n <= 0 or not criterios.escala_tramos:
+        return None, "sin tramos de escala configurados o plantilla no válida"
+    for minimo, nota in criterios.escala_tramos:
+        if n >= minimo:
+            return float(nota), f"{n:,} empleados verificados".replace(",", ".")
+    return None, "sin tramo aplicable para n_empleados"
+
+
+def nota_acceso_junior(
+    datos: Mapping[str, Any],
+    criterios: Criterios,
+    *,
+    tipos_oferta_activa: Sequence[str] = (),
+) -> tuple[float | None, str | None]:
+    """Puntúa acceso junior/prácticas desde ficha + ofertas activas (0 tokens)."""
+    tabla = dict(criterios.acceso_notas)
+    if not tabla:
+        return None, "sin tabla de acceso_junior_y_practicas configurada"
+
+    practicas = _valor_verificado(datos, "practicas_programa")
+    prac_str = str(practicas).strip().lower() if practicas is not None else ""
+    tiene_practicas = prac_str in {"sí", "si", "yes", "true"}
+    niega_practicas = prac_str in {"no", "false"}
+
+    tipos_norm = {str(t).strip().lower() for t in tipos_oferta_activa if t}
+    tiene_valida = any(t in {"válido", "valido"} for t in tipos_norm)
+    tiene_relacionada = "relacionado" in tipos_norm
+
+    if tiene_valida and tiene_practicas:
+        return tabla.get("oferta_valida_y_practicas"), "oferta activa válida y programa de prácticas"
+    if tiene_valida:
+        return tabla.get("oferta_valida_o_practicas"), "oferta activa válida en datos"
+    if tiene_practicas:
+        return tabla.get("oferta_valida_o_practicas"), "programa de prácticas documentado"
+    if tiene_relacionada:
+        return tabla.get("oferta_relacionada"), "oferta activa relacionada con datos"
+    if niega_practicas:
+        return tabla.get("sin_acceso_conocido"), "sin programa de prácticas ni ofertas útiles"
+    return None, "sin programa de prácticas ni ofertas activas verificables"
+
+
 def calcular_evaluacion(
     ficha: Mapping[str, Any],
     criterios: Criterios,
     *,
     subnotas: Mapping[str, Any] | None = None,
     distancia_oferta_min: float | None = None,
+    minutos_geo_osm: float | None = None,
+    tipos_oferta_activa: Sequence[str] = (),
 ) -> Evaluacion:
     """Puntúa una ficha verificada. Función pura: misma entrada, misma salida.
 
@@ -194,7 +262,10 @@ def calcular_evaluacion(
         )
 
     nota_desplazamiento, motivo = _desplazamiento_verificado(
-        datos, criterios, distancia_oferta_min=distancia_oferta_min
+        datos,
+        criterios,
+        distancia_oferta_min=distancia_oferta_min,
+        minutos_geo_osm=minutos_geo_osm,
     )
     detalles.append(
         DetalleCriterio(
@@ -208,6 +279,33 @@ def calcular_evaluacion(
         )
     )
 
+    if CRITERIO_ESCALA in criterios.pesos:
+        n_esc, mot_esc = nota_escala_y_solidez(datos, criterios)
+        detalles.append(
+            DetalleCriterio(
+                criterio=CRITERIO_ESCALA,
+                nota=n_esc,
+                peso=criterios.pesos.get(CRITERIO_ESCALA, 0.0),
+                cuenta=n_esc is not None,
+                motivo=mot_esc,
+            )
+        )
+
+    if CRITERIO_ACCESO in criterios.pesos:
+        n_acc, mot_acc = nota_acceso_junior(
+            datos, criterios, tipos_oferta_activa=tipos_oferta_activa
+        )
+        detalles.append(
+            DetalleCriterio(
+                criterio=CRITERIO_ACCESO,
+                nota=n_acc,
+                peso=criterios.pesos.get(CRITERIO_ACCESO, 0.0),
+                cuenta=n_acc is not None,
+                motivo=mot_acc,
+            )
+        )
+
+    verificados_count = sum(1 for entrada in detalles if entrada.cuenta)
     peso_verificado = sum(entrada.peso for entrada in detalles if entrada.cuenta)
     if peso_verificado > 0:
         nota_encaje = (
@@ -215,7 +313,6 @@ def calcular_evaluacion(
             / peso_verificado
         )
     else:
-        # Sin nada verificado no hay nota que calcular: 0,0 y la cobertura manda.
         nota_encaje = 0.0
 
     cobertura = peso_verificado / TOTAL_PESOS
@@ -223,10 +320,11 @@ def calcular_evaluacion(
     cobertura = round(cobertura, 2)
 
     excluida = bool(ficha.get("excluida"))
+    nota_suficiente = verificados_count >= criterios.min_criterios_para_nota
     if excluida:
         banda = criterios.banda_excluida
         nota_encaje = 0.0
-    elif cobertura < criterios.cobertura_minima_para_banda:
+    elif (not nota_suficiente) or cobertura < criterios.cobertura_minima_para_banda:
         banda = criterios.banda_cobertura_insuficiente
     else:
         banda = _banda(nota_encaje, criterios)
@@ -238,6 +336,7 @@ def calcular_evaluacion(
         banda=banda,
         excluida=excluida,
         criterios=tuple(detalles),
+        nota_suficiente=nota_suficiente,
     )
 
 
@@ -321,15 +420,8 @@ def _desplazamiento_verificado(
     criterios: Criterios,
     *,
     distancia_oferta_min: float | None = None,
+    minutos_geo_osm: float | None = None,
 ) -> tuple[int | None, str | None]:
-    """Nota del desplazamiento y, si no puntúa, el motivo legible.
-
-    La distancia puede venir de dos sitios: la ficha (raro: ninguna web
-    corporativa la publica) o `distancia_oferta_min`, la que midió el código
-    sobre la mejor oferta de la empresa. La segunda solo se consulta cuando la
-    primera no está verificada, y sigue pasando por `carga_desplazamiento`,
-    que decide si el tramo puntúa o queda fuera de rango.
-    """
     modalidad = _valor_verificado(datos, "modalidad")
     if modalidad is None:
         return None, "la modalidad no está verificada"
@@ -340,6 +432,9 @@ def _desplazamiento_verificado(
     if distancia is None:
         distancia = _valor_verificado(datos, "distancia_min_coche_espartinas")
     fuente_distancia = "ficha"
+    if distancia is None and minutos_geo_osm is not None:
+        distancia = minutos_geo_osm
+        fuente_distancia = "OpenStreetMap"
     if distancia is None and distancia_oferta_min is not None:
         distancia = distancia_oferta_min
         fuente_distancia = "oferta"
@@ -353,10 +448,15 @@ def _desplazamiento_verificado(
         return None, f"la modalidad {modalidad!r} no está en la matriz de desplazamiento"
     if distancia is None:
         return None, (
-            "la distancia no está verificada (ni en la ficha ni medida a la "
+            "la distancia no está verificada (ni en la ficha ni por OSM ni en la "
             "mejor oferta)"
         )
-    origen = "medida a la mejor oferta" if fuente_distancia == "oferta" else "de la ficha"
+    if fuente_distancia == "OpenStreetMap":
+        origen = "calculada con OpenStreetMap/OSRM"
+    elif fuente_distancia == "oferta":
+        origen = "medida a la mejor oferta"
+    else:
+        origen = "de la ficha"
     return None, (
         f"la distancia {distancia} min ({origen}) queda fuera del rango "
         f"puntuable (máximo {criterios.desplazamiento_fuera_de_rango} min)"
