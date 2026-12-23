@@ -181,12 +181,12 @@ def test_una_cobertura_de_0_39_fuerza_reserva_aunque_la_nota_sea_alta(
 
 
 def test_la_banda_sale_de_las_bandas_de_la_configuracion(criterios: Criterios) -> None:
-    # Con todo verificado y notas de 9: cobertura 1,0 y banda superior.
+    # Con los 3 criterios del modelo + desplazamiento (4 criterios, 65% peso): cobertura 0,65 y banda superior.
     subnotas = {criterio: subnota(9.0) for criterio in CRITERIOS_DEL_MODELO}
 
     evaluacion = calcular_evaluacion(ficha(subnotas=subnotas), criterios)
 
-    assert evaluacion.cobertura == pytest.approx(1.0)
+    assert evaluacion.cobertura == pytest.approx(0.65)
     assert evaluacion.banda == criterios.bandas[0][1]
 
 
@@ -196,9 +196,9 @@ def test_la_banda_sale_de_las_bandas_de_la_configuracion(criterios: Criterios) -
 @pytest.mark.parametrize(
     ("verificados", "cobertura_esperada", "confianza"),
     [
-        (CRITERIOS_DEL_MODELO, 0.85, "Alta"),
-        (("madurez_datos_y_stack", "reputacion_y_conflictos"), 0.60, "Media"),
-        (("madurez_datos_y_stack",), 0.35, "Baja"),
+        (CRITERIOS_DEL_MODELO, 0.50, "Media"),
+        (("madurez_datos_y_stack", "reputacion_y_conflictos"), 0.35, "Baja"),
+        (("madurez_datos_y_stack",), 0.25, "Baja"),
     ],
 )
 def test_la_confianza_global_sale_de_la_cobertura(
@@ -312,10 +312,10 @@ def test_renormaliza_sobre_los_criterios_verificados(criterios: Criterios) -> No
         criterios,
     )
 
-    # (35*8 + 25*6) / 60 = 7,17; no la media con un cero, que daría 4,3.
-    assert evaluacion.nota_encaje == pytest.approx(7.17)
-    assert evaluacion.cobertura == pytest.approx(0.60)
-    assert evaluacion.banda == "Candidatar"
+    # (25*8 + 15*6) / 40 = 7,25; cobertura 0,40 (< 0,45 y < 3 criterios) -> Reserva.
+    assert evaluacion.nota_encaje == pytest.approx(7.25)
+    assert evaluacion.cobertura == pytest.approx(0.40)
+    assert evaluacion.banda == "Reserva"
     assert detalle(evaluacion, "reputacion_y_conflictos").cuenta is False
     assert detalle(evaluacion, "reputacion_y_conflictos").motivo
 
@@ -339,7 +339,7 @@ def test_una_subnota_sin_evidencia_no_cuenta(criterios: Criterios) -> None:
     )
 
     assert detalle(evaluacion, "reputacion_y_conflictos").cuenta is False
-    assert evaluacion.cobertura == pytest.approx(0.60)
+    assert evaluacion.cobertura == pytest.approx(0.40)
 
 
 def test_el_desplazamiento_entra_con_su_peso_cuando_esta_verificado(
@@ -349,9 +349,9 @@ def test_el_desplazamiento_entra_con_su_peso_cuando_esta_verificado(
 
     evaluacion = calcular_evaluacion(ficha(modalidad="Remoto", distancia=45, subnotas=subnotas), criterios)
 
-    # (35*5 + 25*5 + 25*5 + 15*10) / 100 = 5,75
-    assert evaluacion.nota_encaje == pytest.approx(5.75)
-    assert evaluacion.cobertura == pytest.approx(1.0)
+    # (25*5 + 10*5 + 15*5 + 15*10) / 65 = 6,15
+    assert evaluacion.nota_encaje == pytest.approx(6.15)
+    assert evaluacion.cobertura == pytest.approx(0.65)
     assert detalle(evaluacion, "carga_desplazamiento").nota == 10
 
 
@@ -373,9 +373,9 @@ def test_la_distancia_de_la_mejor_oferta_puntua_el_desplazamiento(
         distancia_oferta_min=30,
     )
 
-    # Híbrido con 30 min: nota 8. (35*5 + 25*5 + 25*5 + 15*8) / 100 = 5,45.
-    assert evaluacion.nota_encaje == pytest.approx(5.45)
-    assert evaluacion.cobertura == pytest.approx(1.0)
+    # Híbrido con 30 min: nota 8. (25*5 + 10*5 + 15*5 + 15*8) / 65 = 5,69.
+    assert evaluacion.nota_encaje == pytest.approx(5.69)
+    assert evaluacion.cobertura == pytest.approx(0.65)
     assert detalle(evaluacion, "carga_desplazamiento").nota == 8  # Híbrido, 26-40 min
 
 
@@ -411,7 +411,7 @@ def test_una_distancia_de_oferta_fuera_de_rango_no_cuenta(
 
     assert detalle(evaluacion, "carga_desplazamiento").cuenta is False
     assert "mejor oferta" in (detalle(evaluacion, "carga_desplazamiento").motivo or "")
-    assert evaluacion.cobertura == pytest.approx(0.85)
+    assert evaluacion.cobertura == pytest.approx(0.50)
 
 
 def test_sin_distancia_de_oferta_el_comportamiento_es_el_de_antes(
@@ -429,7 +429,7 @@ def test_sin_distancia_de_oferta_el_comportamiento_es_el_de_antes(
     )
 
     assert detalle(evaluacion, "carga_desplazamiento").cuenta is False
-    assert evaluacion.cobertura == pytest.approx(0.85)
+    assert evaluacion.cobertura == pytest.approx(0.50)
 
 
 def test_las_subnotas_pasadas_por_parametro_ganan_a_las_de_la_ficha(

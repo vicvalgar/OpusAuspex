@@ -307,9 +307,14 @@ def test_cargar_criterios_lee_el_archivo_real() -> None:
     # invalida las clasificaciones guardadas: hay que correr
     # `opus-auspex ofertas --reclasificar`.
     assert criterios.version == 1
-    assert set(criterios.pesos) == set(CRITERIOS_DEL_MODELO) | {CRITERIO_DESPLAZAMIENTO}
+    assert set(criterios.pesos) == set(CRITERIOS_DEL_MODELO) | {
+        CRITERIO_DESPLAZAMIENTO,
+        "escala_y_solidez",
+        "acceso_junior_y_practicas",
+    }
     assert sum(criterios.pesos.values()) == pytest.approx(100.0)
-    assert criterios.cobertura_minima_para_banda == pytest.approx(0.40)
+    assert criterios.cobertura_minima_para_banda == pytest.approx(0.45)
+    assert criterios.min_criterios_para_nota == 3
     assert criterios.confianza_alta_desde == pytest.approx(0.80)
     assert criterios.confianza_media_desde == pytest.approx(0.50)
     assert criterios.banda_excluida == "Excluida"
@@ -347,11 +352,14 @@ def test_cortes_de_desplazamiento_invalidos_fallan(tmp_path: Path) -> None:
 version: 2
 puntuacion:
   pesos:
-    madurez_datos_y_stack: 35
-    reputacion_y_conflictos: 25
-    salud_financiera: 25
+    madurez_datos_y_stack: 25
+    acceso_junior_y_practicas: 20
     carga_desplazamiento: 15
-  cobertura_minima_para_banda: 0.40
+    escala_y_solidez: 15
+    salud_financiera: 15
+    reputacion_y_conflictos: 10
+  cobertura_minima_para_banda: 0.45
+  min_criterios_para_nota: 3
   desempate_margen: 0.3
   confianza_global: {alta_desde: 0.80, media_desde: 0.50}
   bandas:
@@ -392,11 +400,14 @@ def test_pesos_que_no_suman_cien_fallan(tmp_path: Path) -> None:
 version: 2
 puntuacion:
   pesos:
-    madurez_datos_y_stack: 35
-    reputacion_y_conflictos: 25
-    salud_financiera: 25
+    madurez_datos_y_stack: 25
+    acceso_junior_y_practicas: 20
     carga_desplazamiento: 10
-  cobertura_minima_para_banda: 0.4
+    escala_y_solidez: 15
+    salud_financiera: 15
+    reputacion_y_conflictos: 10
+  cobertura_minima_para_banda: 0.45
+  min_criterios_para_nota: 3
   confianza_global: {alta_desde: 0.8, media_desde: 0.5}
   bandas: [{min: 8.0, decision: "Prioridad alta"}]
   banda_excluida: "Excluida"
@@ -490,11 +501,14 @@ CRITERIOS_MINIMOS = """
 version: 2
 puntuacion:
   pesos:
-    madurez_datos_y_stack: 35
-    reputacion_y_conflictos: 25
-    salud_financiera: 25
+    madurez_datos_y_stack: 25
+    acceso_junior_y_practicas: 20
     carga_desplazamiento: 15
-  cobertura_minima_para_banda: 0.40
+    escala_y_solidez: 15
+    salud_financiera: 15
+    reputacion_y_conflictos: 10
+  cobertura_minima_para_banda: 0.45
+  min_criterios_para_nota: 3
   desempate_margen: 0.3
   confianza_global: {alta_desde: 0.80, media_desde: 0.50}
   bandas:

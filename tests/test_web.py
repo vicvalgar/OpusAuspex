@@ -1956,7 +1956,7 @@ def test_el_detalle_avisa_cuando_la_cobertura_es_baja(tmp_path: Path) -> None:
 
     assert "cobertura 30 %" in texto
     assert "Cobertura baja (30 %)" in texto
-    assert "por debajo del 40 %" in texto
+    assert "por debajo del 45 %" in texto
 
 
 def test_el_detalle_lista_las_ofertas_de_la_empresa(

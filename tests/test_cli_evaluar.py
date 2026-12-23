@@ -209,7 +209,7 @@ def test_evaluar_imprime_la_banda_y_guarda_la_evaluacion(
 
     assert len(filas(entorno, "evaluaciones")) == 1
     assert len(filas(entorno, "empresas")) == 1
-    assert len(filas(entorno, "subnotas")) == 4
+    assert len(filas(entorno, "subnotas")) == len(cargar_criterios().pesos)
     assert len(filas(entorno, "fuentes")) > 0
 
 

@@ -88,7 +88,7 @@ def test_seleccion_automatica_y_filas_comparadas(tmp_path: Path) -> None:
         assert e5 not in vista_auto.seleccionados
         assert len(vista_auto.opciones) == 5
         assert len(vista_auto.filas_campos) == 8
-        assert len(vista_auto.filas_subnotas) == 4
+        assert len(vista_auto.filas_subnotas) == 6
         assert vista_auto.empresas[0].ofertas_activas == 1
         assert vista_auto.empresas[0].mejor_oferta is not None
         assert vista_auto.empresas[0].mejor_oferta.titulo == "Becario BI"
