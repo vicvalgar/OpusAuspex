@@ -221,6 +221,7 @@ def calcular_evaluacion(
     distancia_oferta_min: float | None = None,
     minutos_geo_osm: float | None = None,
     tipos_oferta_activa: Sequence[str] = (),
+    modalidad_oferta: str | None = None,
 ) -> Evaluacion:
     """Puntúa una ficha verificada. Función pura: misma entrada, misma salida.
 
@@ -266,6 +267,7 @@ def calcular_evaluacion(
         criterios,
         distancia_oferta_min=distancia_oferta_min,
         minutos_geo_osm=minutos_geo_osm,
+        modalidad_oferta=modalidad_oferta,
     )
     detalles.append(
         DetalleCriterio(
@@ -421,8 +423,15 @@ def _desplazamiento_verificado(
     *,
     distancia_oferta_min: float | None = None,
     minutos_geo_osm: float | None = None,
+    modalidad_oferta: str | None = None,
 ) -> tuple[int | None, str | None]:
     modalidad = _valor_verificado(datos, "modalidad")
+    fuente_modalidad = "ficha"
+    if modalidad is None and modalidad_oferta:
+        limpia = modalidad_oferta.strip()
+        if limpia and limpia != "No verificado":
+            modalidad = limpia
+            fuente_modalidad = "oferta"
     if modalidad is None:
         return None, "la modalidad no está verificada"
 
@@ -445,7 +454,10 @@ def _desplazamiento_verificado(
     if modalidad == MODALIDAD_EXTRANJERO:
         return None, "la modalidad 'Extranjero' no está en la matriz de desplazamiento"
     if modalidad not in criterios.desplazamiento_matriz:
-        return None, f"la modalidad {modalidad!r} no está en la matriz de desplazamiento"
+        return None, (
+            f"la modalidad {modalidad!r} ({fuente_modalidad}) no está en la matriz "
+            "de desplazamiento"
+        )
     if distancia is None:
         return None, (
             "la distancia no está verificada (ni en la ficha ni por OSM ni en la "

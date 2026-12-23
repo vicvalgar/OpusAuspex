@@ -90,6 +90,15 @@ TIPO_EJECUCION = "verificacion"
 #: basta para que el modelo vea el párrafo que respalda la cita. El tope de gasto
 #: del contexto completo es `max_caracteres_contexto` de `config/precios.yaml`.
 MAX_CARACTERES_POR_EXTRACTO = 1200
+MAX_CARACTERES_EXTRACTO_OFICIAL = 2400
+
+_DOMINIOS_OFICIALES_EXTRACTO = (
+    "boe.es",
+    "cnmc.es",
+    "aepd.es",
+    "cnmv.es",
+    "registradores.org",
+)
 
 #: Veredictos que admite el prompt. Cualquier otro se ignora.
 VEREDICTOS = ("sin_cambios", "corregir", "no_fiable")
@@ -349,16 +358,23 @@ def construir_contexto(
         bloque_ficha
     )
 
+    urls_incluidas: set[str] = set()
     for campo, dato in _datos_con_fuentes(ficha):
         for fuente in dato["fuentes"]:
             url = str(fuente.get("url") or "")
             fecha = str(fuente.get("fecha") or "")
             cita = str(fuente.get("cita") or "")
+            urls_incluidas.add(url)
             texto = textos_por_url.get(url)
             if texto is None:
                 extracto = "(no se descargó el texto de esta URL)"
             else:
-                extracto = _extracto(texto, cita, MAX_CARACTERES_POR_EXTRACTO)
+                limite_ext = (
+                    MAX_CARACTERES_EXTRACTO_OFICIAL
+                    if any(dom in url.lower() for dom in _DOMINIOS_OFICIALES_EXTRACTO)
+                    else MAX_CARACTERES_POR_EXTRACTO
+                )
+                extracto = _extracto(texto, cita, limite_ext)
 
             bloque = (
                 f"### {url} (fecha {fecha})\n"
@@ -377,9 +393,65 @@ def construir_contexto(
                 disponible -= len(bloque)
             lineas.append(bloque)
 
+    subnotas = ficha.get("subnotas")
+    rep = subnotas.get(CRITERIO_REPUTACION) if isinstance(subnotas, Mapping) else None
+    rep_verificada = isinstance(rep, Mapping) and not rep.get("no_verificado")
+    incluir_respaldo = bool(ficha.get("excluida")) or rep_verificada
+
+    if incluir_respaldo and textos_por_url:
+        extras = [
+            (url, texto)
+            for url, texto in textos_por_url.items()
+            if url not in urls_incluidas and isinstance(texto, str) and texto.strip()
+        ]
+        extras.sort(key=lambda item: _prioridad_url_reputacion(item[0], item[1]))
+        motivo_ref = str(
+            ficha.get("motivo_exclusion")
+            or (rep.get("evidencia") if isinstance(rep, Mapping) else "")
+            or ""
+        )
+        for url, texto in extras:
+            limite_ext = (
+                MAX_CARACTERES_EXTRACTO_OFICIAL
+                if any(dom in url.lower() for dom in _DOMINIOS_OFICIALES_EXTRACTO)
+                else MAX_CARACTERES_POR_EXTRACTO
+            )
+            extracto = _extracto(texto, motivo_ref[:80], limite_ext)
+            bloque = (
+                f"### {url} (contexto descargado no citado en `datos`)\n"
+                f"- Dato: exclusion/reputacion\n"
+                f"- Extracto: {extracto}\n"
+            )
+            if disponible is not None:
+                if disponible <= 0:
+                    lineas.append(
+                        "(Sin espacio para más extractos: se alcanzó el tope de "
+                        "caracteres del contexto.)\n"
+                    )
+                    return "\n".join(lineas)
+                bloque = bloque[:disponible]
+                disponible -= len(bloque)
+            lineas.append(bloque)
+
     if len(lineas) == 2:
         lineas.append("(La ficha no cita ninguna fuente que revisar.)\n")
     return "\n".join(lineas)
+
+
+def _prioridad_url_reputacion(url: str, texto: str) -> int:
+    """Ordena páginas descargadas poniendo primero fuentes oficiales/sanciones."""
+    u = url.lower()
+    if any(dom in u for dom in ("boe.es", "cnmc.es", "aepd.es", "cnmv.es", "registradores.org")):
+        return 0
+    if any(
+        dom in u
+        for dom in ("expansion.com", "cincodias.elpais.com", "eleconomista.es", "europapress.es")
+    ):
+        return 1
+    t = texto.lower()
+    if any(k in t for k in ("sanción", "sancion", "multa", "cnmc", "aepd", "ere", "expediente")):
+        return 2
+    return 3
 
 
 def _datos_con_fuentes(ficha: Mapping[str, Any]) -> list[tuple[str, dict[str, Any]]]:

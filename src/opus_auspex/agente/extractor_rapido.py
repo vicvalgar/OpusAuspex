@@ -226,6 +226,48 @@ def seleccionar_parrafos_relevantes(texto: str, limite: int) -> str:
     return "\n".join(p for _, p in elegidos).strip()
 
 
+_RE_CODIGO_REGION = re.compile(r",\s*(?:[A-Z]{2},\s*)?(Spain|España)\s*$", re.IGNORECASE)
+_VALORES_SEDE_NO_GEOGRAFICOS = frozenset(
+    {"sí", "si", "yes", "true", "no", "false", "desconocido", "no verificado", "n/a"}
+)
+_SUBDOMINIOS_EMPLEO = ("careers.", "jobs.", "empleo.", "talento.", "trabajo.", "talent.")
+
+
+def _limpiar_ciudad_geo(ciudad: str) -> str:
+    """Normaliza cadenas de ciudad para Nominatim (p. ej. `Sevilla, AN, Spain` -> `Sevilla, España`)."""
+    limpia = " ".join((ciudad or "").replace("–", ",").replace("—", ",").split())
+    limpia = re.sub(r"\s*,\s*", ", ", limpia)
+    limpia = _RE_CODIGO_REGION.sub(", España", limpia)
+    return limpia.strip(" ,")
+
+
+def _inferir_web_desde_oferta(
+    oferta: Mapping[str, object] | None, politica: Politica
+) -> str | None:
+    """Infiere el dominio corporativo desde la URL de una oferta propia/ATS."""
+    if not oferta:
+        return None
+    raw_url = str(oferta.get("url") or "").strip()
+    if not raw_url:
+        return None
+    try:
+        host = dominio_empresa(raw_url).lower()
+    except UrlInvalida:
+        return None
+    if not host or "." not in host:
+        return None
+    if any(host == p or host.endswith("." + p) for p in politica.dominios_prohibidos):
+        return None
+    if any(host == p or host.endswith("." + p) for p in politica.dominios_permitidos):
+        return None
+    raiz_host = host
+    for prefijo in _SUBDOMINIOS_EMPLEO:
+        if raiz_host.startswith(prefijo) and len(raiz_host[len(prefijo) :].split(".")) >= 2:
+            raiz_host = raiz_host[len(prefijo) :]
+            break
+    return f"https://{raiz_host}"
+
+
 def resolver_geo_si_procede(
     conexion: sqlite3.Connection,
     *,
@@ -238,12 +280,7 @@ def resolver_geo_si_procede(
     cliente: httpx.Client | None = None,
     limitador: LimitadorPorDominio | None = None,
 ) -> float | None:
-    """Devuelve `minutos_coche` de OpenStreetMap (cacheado) si procede.
-
-    No hace peticiones HTTP cuando la modalidad es `Remoto`/`Extranjero` o la
-    ciudad es genérica (`Spain`, `Europe`, etc.), ni cuando ya existe fila en
-    `empresa_geo`.
-    """
+    """Devuelve `minutos_coche` de OpenStreetMap (cacheado) si procede."""
     if empresa_id is None or geo_osm is None:
         return None
     existente = geo_osm.leer_geo_empresa(conexion, empresa_id)
@@ -251,45 +288,62 @@ def resolver_geo_si_procede(
         return float(existente.minutos_coche)
 
     modalidad = ""
-    ciudad = ""
+    ciudad_oferta = ""
+    ciudad_ficha = ""
     if oferta:
         modalidad = str(oferta.get("modalidad") or "").strip().casefold()
-        ciudad = str(oferta.get("ciudad") or "").strip()
+        ciudad_oferta = str(oferta.get("ciudad") or "").strip()
     if ficha and isinstance(ficha.get("datos"), Mapping):
         datos = ficha["datos"]
         if not modalidad:
             m = datos.get("modalidad")
             if isinstance(m, Mapping) and m.get("tipo") in ("confirmado", "estimacion"):
                 modalidad = str(m.get("valor") or "").strip().casefold()
-        if not ciudad:
-            for campo_sede in ("sede_objetivo", "sede_sevilla", "sede_local"):
-                s = datos.get(campo_sede)
-                if isinstance(s, Mapping) and s.get("tipo") in ("confirmado", "estimacion"):
-                    val = str(s.get("valor") or "").strip()
-                    if val and val != "No verificado":
-                        ciudad = val
+        for campo_sede in ("sede_objetivo", "sede_local", "sede_sevilla"):
+            s = datos.get(campo_sede)
+            if isinstance(s, Mapping) and s.get("tipo") in ("confirmado", "estimacion"):
+                val = str(s.get("valor") or "").strip()
+                if not val or val == "No verificado":
+                    continue
+                if val.casefold() in _VALORES_SEDE_NO_GEOGRAFICOS:
+                    if val.casefold() in {"sí", "si", "yes", "true"} and criterios and criterios.ubicacion_origen:
+                        ciudad_ficha = f"{criterios.ubicacion_origen}, España"
                         break
+                    continue
+                ciudad_ficha = val
+                break
+
+    ciudad_raw = ciudad_ficha or ciudad_oferta
+    ciudad = _limpiar_ciudad_geo(ciudad_raw)
 
     if modalidad in ("remoto", "extranjero"):
         return None
     if not ciudad or ciudad.casefold() in _UBICACIONES_GENERICAS:
         return None
-    if existente is not None:
-        # Ya se intentó antes sin éxito: no repetir petición en cada pasada.
+
+    consulta_principal = f"{empresa_nombre}, {ciudad}"
+    if existente is not None and not ciudad_ficha and existente.consulta == consulta_principal:
+        return None
+    if existente is not None and existente.consulta == consulta_principal:
         return None
 
+    consultas = [consulta_principal]
+    if ciudad and ciudad.casefold() != consulta_principal.casefold():
+        consultas.append(ciudad if "españa" in ciudad.casefold() or "spain" in ciudad.casefold() else f"{ciudad}, España")
+
     try:
-        res = geo_osm.calcular_sede_y_distancia(
-            conexion,
-            empresa_id,
-            f"{empresa_nombre}, {ciudad}",
-            criterios=criterios,
-            politica=politica,
-            cliente=cliente,
-            limitador=limitador,
-        )
-        if res.ok and res.minutos_coche is not None:
-            return float(res.minutos_coche)
+        for q in consultas:
+            res = geo_osm.calcular_sede_y_distancia(
+                conexion,
+                empresa_id,
+                q,
+                criterios=criterios,
+                politica=politica,
+                cliente=cliente,
+                limitador=limitador,
+            )
+            if res.ok and res.minutos_coche is not None:
+                return float(res.minutos_coche)
     except Exception:
         return None
     return None
@@ -414,6 +468,7 @@ def preparar_paginas_empresa(
     buscar_urls: Callable[..., list[str]] = buscar_urls_permitidas,
     leer: Callable[..., Lectura] = leer_url,
     usar_sitemap: bool = False,
+    stats: dict[str, int] | None = None,
 ) -> tuple[str | None, list[Pagina], list[str]]:
     """Fase I/O pura (0 tokens): resuelve web, descarga internas/externas y filtra."""
     politica = politica or cargar_fuentes()
@@ -421,11 +476,14 @@ def preparar_paginas_empresa(
     avisos: list[str] = []
     paginas: list[Pagina] = []
     dominios: set[str] = set()
+    busquedas_realizadas = 0
 
-    web = web_conocida
+    web_inferida = _inferir_web_desde_oferta(oferta, politica) if not web_conocida else None
+    web = web_conocida or web_inferida
     if not web:
         try:
             extra_res = {"cliente": cliente_http} if cliente_http is not None and resolver is resolver_web_empresa else {}
+            busquedas_realizadas += 1
             web = resolver(
                 empresa,
                 politica=politica,
@@ -506,6 +564,44 @@ def preparar_paginas_empresa(
         if extra is not None and _es_pagina_util(extra.texto):
             paginas.append(Pagina(url=extra.url, texto=extra.texto))
 
+    # Si la web solo se infirió de la oferta y no dio ninguna página útil,
+    # hacer fallback a `resolver_web_empresa` para encontrar la web real.
+    if web_inferida and not paginas:
+        try:
+            extra_res = {"cliente": cliente_http} if cliente_http is not None and resolver is resolver_web_empresa else {}
+            busquedas_realizadas += 1
+            web_alt = resolver(
+                empresa,
+                politica=politica,
+                conexion=conexion,
+                limitador=limitador,
+                esperar=esperar,
+                ahora=ahora,
+                **extra_res,
+            )
+        except (ErrorBusqueda, UrlInvalida) as exc:
+            avisos.append(f"fallback de resolución de web: {exc}")
+            web_alt = None
+        if web_alt and web_alt != web:
+            try:
+                dominios.add(dominio_empresa(web_alt))
+                web = web_alt
+                portada_alt = descargar(web)
+                if portada_alt is not None and _es_pagina_util(portada_alt.texto):
+                    paginas.append(Pagina(url=portada_alt.url, texto=portada_alt.texto))
+                    cands_alt = sorted(
+                        portada_alt.paginas_candidatas,
+                        key=lambda u: -_puntuar_candidata(u),
+                    )
+                    for cu in cands_alt[: max(0, max_paginas - len(paginas))]:
+                        if any(p.url == cu for p in paginas):
+                            continue
+                        extra_alt = descargar(cu)
+                        if extra_alt is not None and _es_pagina_util(extra_alt.texto):
+                            paginas.append(Pagina(url=extra_alt.url, texto=extra_alt.texto))
+            except UrlInvalida:
+                pass
+
     # Fallback opcional a sitemap.xml cuando portada dejó pocas páginas útiles.
     if usar_sitemap and web and len(paginas) < 3:
         for su in _candidatas_desde_sitemap(
@@ -527,17 +623,18 @@ def preparar_paginas_empresa(
     if buscar_externo and max_paginas_externas > 0:
         ext_urls: list[str] = []
         consultas = (
-            f'"{empresa}" (sancion OR ERE OR multa OR CNMC OR AEPD)',
-            f'"{empresa}" (ingresos OR facturacion OR empleados OR datos OR "inteligencia artificial")',
+            f'"{empresa}" sancion OR multa OR ERE OR CNMC',
+            f'"{empresa}" facturacion OR ingresos OR cuentas',
         )
         extra_busq = {"cliente": cliente_http} if cliente_http is not None and buscar_urls is buscar_urls_permitidas else {}
         for q in consultas:
             try:
+                busquedas_realizadas += 1
                 encontradas = buscar_urls(
                     q,
                     politica=politica,
                     conexion=conexion,
-                    dominios_extra=frozenset(dominios),
+                    dominios_extra=frozenset(),
                     max_resultados=3,
                     limitador=limitador,
                     esperar=esperar,
@@ -568,6 +665,8 @@ def preparar_paginas_empresa(
             paginas.append(Pagina(url=extra.url, texto=extra.texto))
             ext_anadidas += 1
 
+    if stats is not None:
+        stats["busquedas"] = busquedas_realizadas
     return web, paginas, avisos
 
 
@@ -608,9 +707,11 @@ def investigar_rapido(
     inicio = ahora()
     prompt_hash = hashlib.sha256(cliente.prompt_sistema.encode("utf-8")).hexdigest()
 
+    busquedas_hechas = 0
     if preparado is not None:
         web, paginas, avisos = preparado
     else:
+        stats_io: dict[str, int] = {}
         web, paginas, avisos = preparar_paginas_empresa(
             empresa,
             conexion=conexion,
@@ -628,7 +729,9 @@ def investigar_rapido(
             resolver=resolver,
             buscar_urls=buscar_urls,
             leer=leer,
+            stats=stats_io,
         )
+        busquedas_hechas = stats_io.get("busquedas", 0)
 
     if not paginas:
         return ResultadoInvestigacion(
@@ -637,7 +740,7 @@ def investigar_rapido(
             ficha=None,
             resultado=RESULTADO_ERROR,
             motivo="Sin páginas descargables útiles (se evita llamada vacía al modelo)",
-            consumo=Consumo(paginas_leidas=0, iteraciones=0),
+            consumo=Consumo(busquedas=busquedas_hechas, paginas_leidas=0, iteraciones=0),
             paginas=(),
             respuesta_cruda=None,
             errores=("Sin páginas descargables útiles",),
@@ -678,6 +781,7 @@ def investigar_rapido(
             consumo=Consumo(
                 tokens_entrada=exc.uso.tokens_entrada,
                 tokens_salida=exc.uso.tokens_salida,
+                busquedas=busquedas_hechas,
                 paginas_leidas=len(paginas),
                 iteraciones=1,
             ),
@@ -698,7 +802,7 @@ def investigar_rapido(
             ficha=None,
             resultado=RESULTADO_ERROR,
             motivo=str(exc),
-            consumo=Consumo(paginas_leidas=len(paginas), iteraciones=1),
+            consumo=Consumo(busquedas=busquedas_hechas, paginas_leidas=len(paginas), iteraciones=1),
             paginas=tuple(paginas),
             respuesta_cruda=None,
             errores=(str(exc),),
@@ -719,6 +823,7 @@ def investigar_rapido(
         consumo=Consumo(
             tokens_entrada=respuesta.uso.tokens_entrada,
             tokens_salida=respuesta.uso.tokens_salida,
+            busquedas=busquedas_hechas,
             paginas_leidas=len(paginas),
             iteraciones=1,
         ),

@@ -55,6 +55,7 @@ Reglas del resultado
 from __future__ import annotations
 
 import sqlite3
+import threading
 import time
 from collections.abc import Callable
 from datetime import datetime, timedelta
@@ -83,6 +84,42 @@ __all__ = [
 
 URL_BUSQUEDA = "https://html.duckduckgo.com/html/"
 SUFIJO_CONSULTA = "sitio oficial"
+
+#: Serializa las peticiones reales a DuckDuckGo HTML entre hilos para evitar
+#: bloqueos suaves (HTTP 200 sin resultados) cuando el prefetch corre en paralelo.
+_LOCK_DDG = threading.Lock()
+_ULTIMO_DDG = 0.0
+_INTERVALO_DDG_SEG = 2.5
+#: Pausa temporal (circuit-breaker) tras recibir HTTP 202/429 (reto anti-bot).
+_PAUSA_DDG_HASTA = 0.0
+_COOLDOWN_DDG_SEG = 120.0
+
+
+def _esperar_turno_ddg(esperar: Callable[[float], None]) -> None:
+    """Espacia peticiones reales a `html.duckduckgo.com` y respeta pausas anti-bot."""
+    global _ULTIMO_DDG
+    if esperar is not time.sleep:
+        return
+    with _LOCK_DDG:
+        ahora = time.monotonic()
+        if ahora < _PAUSA_DDG_HASTA:
+            restante_pausa = int(_PAUSA_DDG_HASTA - ahora) + 1
+            raise ErrorBusqueda(
+                f"DuckDuckGo en pausa tras bloqueo/reto anti-bot (reintento en ~{restante_pausa}s)"
+            )
+        restante = _INTERVALO_DDG_SEG - (ahora - _ULTIMO_DDG)
+        if _ULTIMO_DDG > 0 and restante > 0:
+            esperar(restante)
+        _ULTIMO_DDG = time.monotonic()
+
+
+def _marcar_pausa_ddg(status_code: int, esperar: Callable[[float], None]) -> None:
+    """Activa un cooldown corto cuando DuckDuckGo devuelve reto anti-bot (202/429)."""
+    global _PAUSA_DDG_HASTA
+    if esperar is not time.sleep or status_code not in (202, 429):
+        return
+    with _LOCK_DDG:
+        _PAUSA_DDG_HASTA = time.monotonic() + _COOLDOWN_DDG_SEG
 
 #: Agregadores, redes sociales y buscadores que nunca son la web de una empresa.
 #: Se suman los de `politica.dominios_prohibidos` (LinkedIn, Indeed, InfoJobs...).
@@ -232,6 +269,7 @@ def resolver_web_empresa(
                 f"robots.txt de {host} no permite la búsqueda: {decision.motivo}"
             )
 
+        _esperar_turno_ddg(esperar)
         limitador.esperar_turno(host)
         try:
             respuesta = cliente_http.get(url)
@@ -241,6 +279,7 @@ def resolver_web_empresa(
             ) from exc
 
         if respuesta.status_code != 200:
+            _marcar_pausa_ddg(respuesta.status_code, esperar)
             raise ErrorBusqueda(
                 f"{host} respondió HTTP {respuesta.status_code} a la búsqueda de "
                 f"{consulta!r}; no se cachea nada"
@@ -314,6 +353,7 @@ def buscar_urls_permitidas(
                 f"robots.txt de {host} no permite la búsqueda: {decision.motivo}"
             )
 
+        _esperar_turno_ddg(esperar)
         limitador.esperar_turno(host)
         try:
             respuesta = cliente_http.get(url)
@@ -323,6 +363,7 @@ def buscar_urls_permitidas(
             ) from exc
 
         if respuesta.status_code != 200:
+            _marcar_pausa_ddg(respuesta.status_code, esperar)
             raise ErrorBusqueda(
                 f"{host} respondió HTTP {respuesta.status_code} a {termino!r}"
             )
@@ -357,7 +398,10 @@ def buscar_urls_permitidas(
             if len(elegidas) >= max_resultados:
                 break
 
-        _guardar_cache(conexion, url, "\n".join(elegidas), momento)
+        # No cachear listas vacías: suelen deberse a bloqueos suaves o resultados
+        # filtrados temporalmente en DuckDuckGo.
+        if elegidas:
+            _guardar_cache(conexion, url, "\n".join(elegidas), momento)
         return elegidas
     finally:
         if cliente_propio:

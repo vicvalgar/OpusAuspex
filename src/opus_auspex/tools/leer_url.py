@@ -30,12 +30,14 @@ forma de mirar el texto: las marcas que se buscan en ella también vienen de
 
 from __future__ import annotations
 
-import sqlite3
+import io
 import json
+import sqlite3
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Callable
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -185,8 +187,11 @@ def leer_url(
                 "no se usa el contenido"
             )
 
-        # 6. Texto, truncado y caché.
-        texto = extraer_texto(respuesta.text, url)
+        # 6. Texto, truncado y caché (soporte explícito de PDFs oficiales).
+        if _es_pdf(respuesta, str(respuesta.url)):
+            texto = _extraer_texto_pdf(respuesta.content, url)
+        else:
+            texto = extraer_texto(respuesta.text, url)
         if not texto:
             raise TextoNoExtraible(
                 f"No se pudo extraer texto legible de {url} "
@@ -302,6 +307,41 @@ def _backoff(politica: Politica, intento: int) -> float:
     if not politica.backoff_seg:
         return 0.0
     return float(politica.backoff_seg[min(intento, len(politica.backoff_seg) - 1)])
+
+
+def _es_pdf(respuesta: httpx.Response, url_final: str) -> bool:
+    """Detecta respuestas PDF por `Content-Type`, extensión o firma `%PDF`."""
+    content_type = (respuesta.headers.get("content-type") or "").lower()
+    if "application/pdf" in content_type:
+        return True
+    if urlsplit(url_final).path.lower().endswith(".pdf"):
+        return True
+    return respuesta.content[:5] == b"%PDF-"
+
+
+def _extraer_texto_pdf(contenido: bytes, url: str, *, max_paginas: int = 25) -> str:
+    """Extrae texto legible de un PDF oficial usando `pypdf` (ya en dependencias).
+
+    Si el PDF está escaneado, cifrado o corrupto devuelve `""` para que
+    `leer_url` lance `TextoNoExtraible` en vez de entregar binario al modelo.
+    """
+    try:
+        from pypdf import PdfReader
+
+        lector = PdfReader(io.BytesIO(contenido))
+        if getattr(lector, "is_encrypted", False):
+            return ""
+        partes: list[str] = []
+        for pagina in lector.pages[:max_paginas]:
+            trozo = (pagina.extract_text() or "").strip()
+            if trozo:
+                partes.append(trozo)
+        texto = "\n\n".join(partes).strip()
+    except Exception:  # noqa: BLE001 - PDF roto o no legible: se trata como no extraíble
+        return ""
+    if len(texto) < 50:
+        return ""
+    return texto
 
 
 def _marca_pagina_inexistente(texto: str, politica: Politica) -> str | None:

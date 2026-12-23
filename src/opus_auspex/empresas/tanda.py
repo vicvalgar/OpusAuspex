@@ -104,6 +104,7 @@ ORDER BY
       AND o.estado = 'Activa'
       AND o.tipo_titulo IN ('Válido', 'Relacionado')
   ) THEN 0 ELSE 1 END ASC,
+  CASE WHEN e.web IS NOT NULL AND TRIM(e.web) <> '' THEN 0 ELSE 1 END ASC,
   e.creada_en ASC,
   e.id ASC
 """

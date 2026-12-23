@@ -499,6 +499,14 @@ def _insertar_fuentes(
             cita = fuente.get("cita")
             if not all(isinstance(valor, str) and valor.strip() for valor in (url, fecha, cita)):
                 continue
+            http_status = estados_por_url.get(url)
+            if http_status is None:
+                fila_cache = conexion.execute(
+                    "SELECT http_status FROM cache_paginas WHERE url = ? LIMIT 1",
+                    (url,),
+                ).fetchone()
+                if fila_cache is not None and fila_cache[0] is not None:
+                    http_status = int(fila_cache[0])
             conexion.execute(
                 "INSERT INTO fuentes"
                 " (evaluacion_id, campo, url, fecha, cita, http_status,"
@@ -510,7 +518,7 @@ def _insertar_fuentes(
                     url,
                     fecha,
                     cita,
-                    estados_por_url.get(url),
+                    http_status,
                 ),
             )
 

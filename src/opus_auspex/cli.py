@@ -126,7 +126,10 @@ from .agente.guardar import (
 )
 from .agente.modelo import ClienteModelo, ErrorModelo
 from .agente.presupuesto import Consumo
-from .agente.desplazamiento_oferta import distancia_de_la_mejor_oferta
+from .agente.desplazamiento_oferta import (
+    contexto_oferta_para_evaluacion,
+    distancia_de_la_mejor_oferta,
+)
 from .agente.puntuacion import Evaluacion, calcular_evaluacion
 from .agente.reverificacion import InformeReverificacion, InformeVida, PlanReverificacion
 from .agente.segundo_pase import (
@@ -1300,12 +1303,18 @@ def evaluar(opciones: list[str]) -> int:
         )
 
         evaluada = aplicar_a_ficha(informe.ficha, segundo)
+        dist_min, min_osm, tipos_activos, mod_oferta = contexto_oferta_para_evaluacion(
+            conexion, empresa
+        )
         evaluacion = calcular_evaluacion(
             evaluada,
             criterios,
-            # La distancia medida a la mejor oferta es la que puntúa el
+            # La distancia medida a la mejor oferta / OSM es la que puntúa el
             # desplazamiento: la ficha nunca la trae verificada.
-            distancia_oferta_min=distancia_de_la_mejor_oferta(conexion, empresa),
+            distancia_oferta_min=dist_min,
+            minutos_geo_osm=min_osm,
+            tipos_oferta_activa=tipos_activos,
+            modalidad_oferta=mod_oferta,
         )
         _imprimir_evaluacion(
             empresa,
@@ -1571,10 +1580,16 @@ def _evaluar_en_lote(
             textos_por_url=textos_por_url or None,
         )
         evaluada = aplicar_a_ficha(informe.ficha, segundo)
+        dist_min, min_osm, tipos_activos, mod_oferta = contexto_oferta_para_evaluacion(
+            conexion, empresa
+        )
         evaluacion = calcular_evaluacion(
             evaluada,
             criterios,
-            distancia_oferta_min=distancia_de_la_mejor_oferta(conexion, empresa),
+            distancia_oferta_min=dist_min,
+            minutos_geo_osm=min_osm,
+            tipos_oferta_activa=tipos_activos,
+            modalidad_oferta=mod_oferta,
         )
         coste += segundo.coste_eur
 

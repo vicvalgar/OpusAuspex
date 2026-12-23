@@ -80,8 +80,44 @@ CLAVES_TECNICAS = frozenset(
         "key",
         "@context",
         "@id",
+        # Andamiaje típico de Next.js / Nuxt / Apollo / configuración SPA
+        "buildid",
+        "runtimeconfig",
+        "publicruntimeconfig",
+        "serverruntimeconfig",
+        "serverrendered",
+        "pinia",
+        "translations",
+        "assetprefix",
+        "nextexport",
+        "autoexport",
+        "scriptloader",
+        "dynamicids",
+        "appgip",
+        "gssp",
+        "gsp",
+        "isr",
+        "once",
+        "path",
+        "query",
+        "algoliaappid",
+        "algoliacustomhost",
+        "algoliaapikey",
+        "recaptcha",
+        "sentry",
+        "gtm",
     }
 )
+
+#: Patrones de claves o valores de configuración técnica que no deben colarse
+#: desde `__NEXT_DATA__` / `__NUXT_DATA__`.
+_PATRON_CLAVE_TECNICA = re.compile(
+    r"(?:^[$_/]|/api/|runtimeconfig|buildid|serverrendered|pinia|webpack|sentry|recaptcha|algolia|csrf|azureedge|cloudfront|googletagmanager)",
+    re.IGNORECASE,
+)
+
+#: Porcentaje mínimo de líneas con prosa real para aceptar un estado embebido.
+_MIN_PROPORCION_PROSA_ESTADO = 0.25
 
 #: `id` de los `<script>` que llevan el estado de la aplicación en JSON.
 IDS_ESTADO = frozenset(
@@ -303,7 +339,12 @@ def _texto_json_ld(rastreador: _Rastreador, url: str) -> str:
 
 
 def _texto_estado_embebido(rastreador: _Rastreador, url: str) -> str:
-    """Aplana el estado JSON que la aplicación embebe en la página."""
+    """Aplana el estado JSON que la aplicación embebe en la página.
+
+    Si el resultado parece un volcado técnico (p. ej. refs de Nuxt 3 `data: 2`,
+    `serverRendered: 106`, `buildId: ...`, `runtimeConfig.*`) sin prosa real,
+    devuelve `""` para no contaminar la caché ni el contexto del LLM.
+    """
     lineas: list[str] = []
     for atributos, contenido in rastreador.scripts:
         if atributos.get("id", "") in IDS_ESTADO:
@@ -313,7 +354,27 @@ def _texto_estado_embebido(rastreador: _Rastreador, url: str) -> str:
         if datos is None:
             continue
         lineas.extend(_aplanar(datos, url))
-    return _juntar(lineas)
+    texto = _juntar(lineas)
+    if not texto or _parece_estado_tecnico(texto):
+        return ""
+    return texto
+
+
+def _parece_estado_tecnico(texto: str) -> bool:
+    """True si el texto aplanado de un estado embebido es ruido de configuración."""
+    lineas = [ln.strip() for ln in texto.splitlines() if ln.strip()]
+    if not lineas:
+        return True
+    if len(lineas) >= 3:
+        tech_hits = sum(1 for ln in lineas if _PATRON_CLAVE_TECNICA.search(ln.split(":", 1)[0]))
+        if tech_hits >= 2:
+            return True
+    prosa = 0
+    for ln in lineas:
+        valor = ln.split(":", 1)[1].strip() if ":" in ln else ln
+        if " " in valor and len(valor) >= 20 and _proporcion_letras(valor) >= 0.70:
+            prosa += 1
+    return (prosa / len(lineas)) < _MIN_PROPORCION_PROSA_ESTADO
 
 
 def _texto_flight(rastreador: _Rastreador) -> str:
@@ -557,6 +618,10 @@ def _aplanar(
                     _aplanar(hijo, url, profundidad=profundidad + 1, prefijo=ruta)
                 )
             else:
+                # Las referencias numéricas de hidratación de Nuxt 3 (`data: 2`,
+                # `state: 1127`) no son contenido legible.
+                if nombre.lower() in {"data", "state", "translations"} and isinstance(hijo, (int, float)):
+                    continue
                 texto = _valor_legible(hijo, url)
                 if texto:
                     lineas.append(f"{ruta}: {texto}")
@@ -576,7 +641,11 @@ def _aplanar(
 
 def _es_clave_tecnica(clave: str) -> bool:
     """True si la clave es andamiaje y no contenido."""
-    return clave.startswith("_") or clave.lower() in CLAVES_TECNICAS
+    return (
+        clave.startswith(("_", "$", "/"))
+        or clave.lower() in CLAVES_TECNICAS
+        or bool(_PATRON_CLAVE_TECNICA.search(clave))
+    )
 
 
 def _valor_legible(valor: Any, url: str) -> str:

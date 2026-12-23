@@ -54,6 +54,83 @@ SELECT distancia_min FROM mejor WHERE orden = 1
 """
 
 
+__all__ = [
+    "SQL_MEJOR_OFERTA",
+    "contexto_oferta_para_evaluacion",
+    "distancia_de_la_mejor_oferta",
+]
+
+_MODALIDADES_PROHIBIDAS_FUENTE = ("linkedin", "indeed")
+
+
+def contexto_oferta_para_evaluacion(
+    conexion: sqlite3.Connection | None, empresa: str | None
+) -> tuple[float | None, float | None, tuple[str, ...], str | None]:
+    """Devuelve `(distancia_oferta_min, minutos_geo_osm, tipos_oferta_activa, modalidad_oferta)`.
+
+    Centraliza la lectura de SQLite usada por CLI (`evaluar`, `lote`, `tanda`)
+    para garantizar paridad en los criterios v7. `modalidad_oferta` solo se
+    devuelve desde fuentes permitidas (nunca LinkedIn ni Indeed).
+    """
+    if conexion is None or not empresa:
+        return None, None, (), None
+
+    normalizado = normalizar_nombre(empresa) or (empresa or "").strip().lower()
+    fila = conexion.execute(
+        "SELECT id FROM empresas WHERE nombre_normalizado = ?", (normalizado,)
+    ).fetchone()
+    if fila is None:
+        return None, None, (), None
+    empresa_id = int(fila[0])
+
+    distancia_min = distancia_de_la_mejor_oferta(conexion, empresa)
+
+    minutos_osm: float | None = None
+    try:
+        from opus_auspex.tools import geo_osm
+
+        geo = geo_osm.leer_geo_empresa(conexion, empresa_id)
+        if geo is not None and geo.ok and geo.minutos_coche is not None:
+            minutos_osm = float(geo.minutos_coche)
+    except Exception:
+        minutos_osm = None
+
+    tipos_rows = conexion.execute(
+        """
+        SELECT DISTINCT tipo_titulo
+        FROM ofertas
+        WHERE empresa_id = ? AND estado = 'Activa' AND COALESCE(archivada, 0) = 0
+          AND tipo_titulo IS NOT NULL
+        """,
+        (empresa_id,),
+    ).fetchall()
+    tipos_activos = tuple(str(r[0]) for r in tipos_rows if r[0])
+
+    modalidad_oferta: str | None = None
+    mod_row = conexion.execute(
+        """
+        SELECT modalidad, url, fuente
+        FROM ofertas
+        WHERE empresa_id = ? AND estado = 'Activa' AND COALESCE(archivada, 0) = 0
+          AND modalidad IS NOT NULL AND TRIM(modalidad) <> ''
+        ORDER BY CASE WHEN tipo_titulo = 'Válido' THEN 0
+                      WHEN tipo_titulo = 'Relacionado' THEN 1
+                      ELSE 2 END,
+                 id DESC
+        """,
+        (empresa_id,),
+    ).fetchall()
+    for mr in mod_row:
+        url_txt = str(mr[1] or "").lower()
+        fuente_txt = str(mr[2] or "").lower()
+        if any(p in url_txt or p in fuente_txt for p in _MODALIDADES_PROHIBIDAS_FUENTE):
+            continue
+        modalidad_oferta = str(mr[0]).strip()
+        break
+
+    return distancia_min, minutos_osm, tipos_activos, modalidad_oferta
+
+
 def distancia_de_la_mejor_oferta(
     conexion: sqlite3.Connection | None, empresa: str | None
 ) -> float | None:
