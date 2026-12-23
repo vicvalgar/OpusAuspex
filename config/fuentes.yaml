@@ -32,7 +32,7 @@ politica:
   rutas_de_entrada: ["/es/", "/es-es/", "/es", "/contacto"]
   # Códigos de país fuera de España descartados por el filtro de dominio.
   # Los genéricos (`com`, `net`, `org`, `eu`, `io`) y `es` siguen permitidos.
-  tlds_de_otros_paises: [in, cl, mx, ar, co, pe, kr, cn, ru, br, it, fr, de, pt, ma, us]
+  tlds_de_otros_paises: [in, cl, mx, ar, co, pe, kr, cn, ru, br, it, fr, de, pt, ma, us, gov, mil]
   # Marcas de "página no encontrada" que `leer_url` busca al PRINCIPIO del texto
   # extraído (S6). Un sitio puede responder HTTP 200 con su página de error: en
   # la corrida end-to-end, `https://databay.com` y `https://databay.com/about`

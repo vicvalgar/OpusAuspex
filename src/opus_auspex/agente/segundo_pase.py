@@ -516,14 +516,22 @@ def _interpretar(
             continue
         nota = ajuste.get("nota_nueva")
         motivo = ajuste.get("motivo")
+        nv = bool(ajuste.get("no_verificado") is True)
+        if not isinstance(motivo, str) or not motivo.strip():
+            avisos.append("ajuste de reputación sin 'motivo': ignorado")
+            continue
+        if nv or nota is None:
+            subnotas[CRITERIO_REPUTACION] = {
+                "nota": 0,
+                "evidencia": motivo.strip(),
+                "no_verificado": True,
+            }
+            continue
         if not isinstance(nota, (int, float)) or isinstance(nota, bool):
             avisos.append("ajuste de reputación sin 'nota_nueva' numérica: ignorado")
             continue
         if not 0 <= float(nota) <= 10:
             avisos.append(f"ajuste de reputación con nota {nota} fuera de 0-10: ignorado")
-            continue
-        if not isinstance(motivo, str) or not motivo.strip():
-            avisos.append("ajuste de reputación sin 'motivo': ignorado")
             continue
         subnotas[CRITERIO_REPUTACION] = {
             "nota": float(nota),

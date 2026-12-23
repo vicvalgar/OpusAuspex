@@ -84,6 +84,7 @@ SELECT e.nombre AS nombre,
        ) AS intentos
 FROM empresas AS e
 WHERE e.descartada = 0
+  AND LOWER(TRIM(e.nombre)) NOT IN ('no verificado', 'desconocido', 'confidencial')
   AND NOT EXISTS (
     SELECT 1 FROM evaluaciones AS ev WHERE ev.empresa_id = e.id
   )

@@ -68,13 +68,14 @@ from opus_auspex.tools import robots
 from opus_auspex.tools.cache import ahora_utc, marca, vigente
 from opus_auspex.tools.limite import LimitadorPorDominio, limitador_desde_politica
 from opus_auspex.tools.texto import palabras, sin_acentos
-from opus_auspex.tools.urls import UrlInvalida, dominio
+from opus_auspex.tools.urls import UrlInvalida, dominio, dominio_permitido
 
 __all__ = [
     "DOMINIOS_VETADOS",
     "ErrorBusqueda",
     "PALABRAS_GENERICAS",
     "URL_BUSQUEDA",
+    "buscar_urls_permitidas",
     "palabras_distintivas",
     "resolver_web_empresa",
     "url_busqueda",
@@ -265,6 +266,104 @@ def resolver_web_empresa(
             cliente_http.close()
 
 
+def buscar_urls_permitidas(
+    consulta: str,
+    *,
+    politica: Politica,
+    conexion: sqlite3.Connection,
+    dominios_extra: frozenset[str] = frozenset(),
+    max_resultados: int = 4,
+    cliente: httpx.Client | None = None,
+    limitador: LimitadorPorDominio | None = None,
+    esperar: Callable[[float], None] = time.sleep,
+    ahora: Callable[[], datetime] | None = None,
+) -> list[str]:
+    """Busca en DuckDuckGo HTML y devuelve solo URLs permitidas por allowlist.
+
+    Reutiliza `robots.decidir`, `LimitadorPorDominio` y `cache_paginas` (0 tokens).
+    No devuelve dominios vetados ni prohibidos aunque aparezcan en resultados.
+    """
+    termino = " ".join(consulta.split())
+    if not termino or max_resultados <= 0:
+        return []
+
+    url = f"{URL_BUSQUEDA}?q={quote_plus(termino.lower())}"
+    momento = (ahora or ahora_utc)()
+    cacheado = _leer_cache(conexion, url, momento, politica.cache_dias)
+    if cacheado is not _SIN_CACHE:
+        if not isinstance(cacheado, str) or not cacheado:
+            return []
+        return [u for u in cacheado.splitlines() if u.strip()][:max_resultados]
+
+    cliente_propio = cliente is None
+    cliente_http = cliente or httpx.Client(
+        timeout=politica.timeout_seg,
+        headers={"User-Agent": politica.user_agent},
+        follow_redirects=True,
+    )
+    limitador = limitador or limitador_desde_politica(politica, esperar=esperar)
+    host = dominio(url)
+
+    try:
+        limitador.esperar_turno(host)
+        decision = robots.decidir(
+            conexion, url, politica=politica, cliente=cliente_http, ahora=ahora
+        )
+        if not decision.permitido:
+            raise ErrorBusqueda(
+                f"robots.txt de {host} no permite la búsqueda: {decision.motivo}"
+            )
+
+        limitador.esperar_turno(host)
+        try:
+            respuesta = cliente_http.get(url)
+        except httpx.HTTPError as exc:
+            raise ErrorBusqueda(
+                f"No se pudo consultar {host}: {exc.__class__.__name__}: {exc}"
+            ) from exc
+
+        if respuesta.status_code != 200:
+            raise ErrorBusqueda(
+                f"{host} respondió HTTP {respuesta.status_code} a {termino!r}"
+            )
+
+        enlaces = _enlaces(respuesta.text)
+        if not enlaces:
+            raise ErrorBusqueda(
+                f"{host} respondió HTTP 200 sin resultados para {termino!r}"
+            )
+
+        elegidas: list[str] = []
+        vistas: set[str] = set()
+        for enlace, _titulo in enlaces:
+            destino = _desenvolver_enlace(enlace)
+            if not destino or destino in vistas:
+                continue
+            try:
+                h = dominio(destino)
+            except UrlInvalida:
+                continue
+            if _vetado(h, politica):
+                continue
+            if not dominio_permitido(
+                destino,
+                permitidos=politica.dominios_permitidos,
+                prohibidos=politica.dominios_prohibidos,
+                dominios_empresa=dominios_extra,
+            ):
+                continue
+            vistas.add(destino)
+            elegidas.append(destino)
+            if len(elegidas) >= max_resultados:
+                break
+
+        _guardar_cache(conexion, url, "\n".join(elegidas), momento)
+        return elegidas
+    finally:
+        if cliente_propio:
+            cliente_http.close()
+
+
 def url_busqueda(consulta: str) -> str:
     """URL del endpoint HTML de DuckDuckGo para `consulta`.
 
@@ -393,18 +492,28 @@ def _pasa_filtro_sensatez(nombre: str, host: str) -> bool:
     return any(palabra in host_plano for palabra in distintivas)
 
 
+_ETIQUETAS_INSTITUCIONALES = frozenset({"gov", "gob", "mil", "gouv"})
+
+
 def _tld(host: str) -> str:
     """Última etiqueta del host: el TLD (`es`, `com`, `in`)."""
     return host.rstrip(".").rsplit(".", 1)[-1].lower()
 
 
 def _es_de_otro_pais(host: str, politica: Politica) -> bool:
-    """Dice si el TLD del host está en `politica.tlds_de_otros_paises` (S1).
+    """Dice si el TLD del host está en `politica.tlds_de_otros_paises` (S1)
+    o si es un subdominio gubernamental/militar de segundo nivel (`.gov.za`,
+    `.gob.es`, `.gov.uk`, `.gouv.fr`...).
 
-    Se compara la última etiqueta del host, no el texto del dominio: así
-    `acme.in` cae y `acme.com` no, y un `www.` o un subdominio no cambian nada.
+    Se comparan etiquetas del host, no subcadenas: así `acme.in` y
+    `census.statssa.gov.za` caen y `acme.com` no.
     """
-    return _tld(host) in politica.tlds_de_otros_paises
+    etiquetas = [e.lower() for e in host.rstrip(".").split(".") if e]
+    if not etiquetas:
+        return False
+    if etiquetas[-1] in politica.tlds_de_otros_paises:
+        return True
+    return len(etiquetas) >= 3 and etiquetas[-2] in _ETIQUETAS_INSTITUCIONALES
 
 
 def _desenvolver_enlace(enlace: str) -> str | None:
