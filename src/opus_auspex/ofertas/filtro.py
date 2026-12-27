@@ -50,7 +50,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 
-from opus_auspex.config import Criterios, Perfil
+from opus_auspex.config import Criterios, Perfil, cargar_criterios
 from opus_auspex.ofertas.distancia import (
     MARCA_EXTRANJERO,
     MARCA_SIN_VERIFICAR,

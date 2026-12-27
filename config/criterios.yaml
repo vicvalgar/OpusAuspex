@@ -237,7 +237,7 @@ desplazamiento:
       alias: [Valencia capital, Paterna]
     - zona: Sevilla
       minutos: 20
-      alias: [Sevilla capital, Cartuja, Aljarafe, Dos Hermanas, La Rinconada, Aerópolis]
+      alias: [Sevilla capital, Seville, Cartuja, Aljarafe, Dos Hermanas, La Rinconada, Aerópolis]
     - zona: Málaga
       minutos: 25
       alias: [Málaga capital, PTA, Campanillas]
