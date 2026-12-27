@@ -135,10 +135,23 @@ def _titulo_puesto(fila: FilaRanking) -> str:
     return NO_APLICA if fila.tipo_objetivo == "prospeccion" else NO_VERIFICADO
 
 
+#: Caracteres iniciales que disparan evaluación de fórmulas en Excel/Calc.
+_PREFIJOS_FORMULA = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _sanear_formula(valor: object) -> object:
+    """Neutraliza CSV/Excel Formula Injection sin alterar valores numéricos."""
+    if not isinstance(valor, str):
+        return valor
+    if valor.startswith(_PREFIJOS_FORMULA):
+        return "'" + valor
+    return valor
+
+
 def _fila_csv(fila: FilaRanking) -> list[str]:
     """Los 12 valores de una empresa, en el orden de `COLUMNAS`."""
     distancia = fila.distancia_min
-    return [
+    celdas = [
         fila.empresa,
         fila.sector_texto,
         _valor(fila, "n_empleados"),
@@ -152,6 +165,7 @@ def _fila_csv(fila: FilaRanking) -> list[str]:
         str(fila.cobertura_porcentaje) if fila.cobertura_porcentaje is not None else NO_VERIFICADO,
         fila.banda or NO_VERIFICADO,
     ]
+    return [str(_sanear_formula(c)) for c in celdas]
 
 
 def generar_csv(filas: Sequence[FilaRanking]) -> str:
@@ -202,18 +216,18 @@ def _fila_resumen(fila: FilaRanking) -> list[object]:
     distancia = fila.distancia_min
     cobertura = fila.cobertura_porcentaje
     return [
-        fila.empresa,
-        fila.sector_texto,
-        _numero_o_texto(_valor(fila, "n_empleados")),
-        _valor(fila, "sede_local"),
-        fila.modalidad or NO_VERIFICADO,
+        _sanear_formula(fila.empresa),
+        _sanear_formula(fila.sector_texto),
+        _sanear_formula(_numero_o_texto(_valor(fila, "n_empleados"))),
+        _sanear_formula(_valor(fila, "sede_local")),
+        _sanear_formula(fila.modalidad or NO_VERIFICADO),
         distancia if distancia is not None else NO_VERIFICADO,
-        _valor(fila, "madurez_datos"),
-        _valor(fila, "practicas_programa"),
-        _titulo_puesto(fila),
+        _sanear_formula(_valor(fila, "madurez_datos")),
+        _sanear_formula(_valor(fila, "practicas_programa")),
+        _sanear_formula(_titulo_puesto(fila)),
         fila.nota_encaje if fila.nota_encaje is not None else NO_VERIFICADO,
         cobertura if cobertura is not None else NO_VERIFICADO,
-        fila.banda or NO_VERIFICADO,
+        _sanear_formula(fila.banda or NO_VERIFICADO),
     ]
 
 
@@ -229,8 +243,11 @@ def _ajustar_anchos(hoja: Worksheet, minimo: int = 10, maximo: int = 60) -> None
 
 
 def _marcar_enlace(celda: Cell, url: str) -> None:
-    """Convierte una celda en un enlace clicable, con el color del acento."""
-    celda.hyperlink = url
+    """Convierte una celda en un enlace clicable solo para esquemas http/https."""
+    limpia = (url or "").strip()
+    if not limpia.lower().startswith(("http://", "https://")):
+        return
+    celda.hyperlink = limpia
     celda.font = Font(color=COLOR_ENLACE, underline="single")
 
 
@@ -301,15 +318,15 @@ def _hoja_desglose(
         for subnota in subnotas:
             hoja.append(
                 [
-                    fila.empresa,
-                    subnota.etiqueta,
+                    _sanear_formula(fila.empresa),
+                    _sanear_formula(subnota.etiqueta),
                     subnota.nota if subnota.nota is not None else NO_VERIFICADO,
                     subnota.peso,
                     subnota.contribucion
                     if subnota.contribucion is not None
                     else NO_VERIFICADO,
                     "Sí" if subnota.cuenta else "No",
-                    subnota.evidencia or "",
+                    _sanear_formula(subnota.evidencia or ""),
                     fila.nota_encaje if fila.nota_encaje is not None else NO_VERIFICADO,
                     fila.cobertura_porcentaje
                     if fila.cobertura_porcentaje is not None
@@ -344,12 +361,12 @@ def _hoja_fuentes(
             for fuente in dato.fuentes:
                 hoja.append(
                     [
-                        fila.empresa,
-                        dato.etiqueta,
-                        dato.valor,
-                        fuente.url,
-                        fuente.fecha,
-                        fuente.cita,
+                        _sanear_formula(fila.empresa),
+                        _sanear_formula(dato.etiqueta),
+                        _sanear_formula(dato.valor),
+                        _sanear_formula(fuente.url),
+                        _sanear_formula(fuente.fecha),
+                        _sanear_formula(fuente.cita),
                         "Sí" if fuente.cita_encontrada else "No",
                         "Sí" if fuente.verificada else "No",
                     ]

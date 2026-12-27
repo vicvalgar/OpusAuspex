@@ -394,8 +394,10 @@ def test_el_registro_sigue_descubriendo_manfred() -> None:
         "lever",
         "manfred",
         "monid",
+        "recruitee",
         "remoteok",
         "smartrecruiters",
+        "teamtailor",
         "tecnoempleo",
     ]
     assert registro["manfred"].modo == "json"

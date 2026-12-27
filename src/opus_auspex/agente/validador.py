@@ -28,6 +28,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from functools import lru_cache
 from jsonschema import Draft202012Validator, FormatChecker
 
 __all__ = [
@@ -50,10 +51,27 @@ TIPOS_CON_CITA_OBLIGATORIA = ("confirmado", "estimacion")
 RECORTE_DE_CITA = 120
 
 
+@lru_cache(maxsize=8)
+def _cargar_esquema_cacheado(
+    ruta_str: str, mtime_ns: int, tamano: int
+) -> dict[str, Any]:
+    del mtime_ns, tamano
+    return json.loads(Path(ruta_str).read_text(encoding="utf-8"))
+
+
+@lru_cache(maxsize=8)
+def _compilar_validador_cacheado(
+    ruta_str: str, mtime_ns: int, tamano: int
+) -> Draft202012Validator:
+    esquema = _cargar_esquema_cacheado(ruta_str, mtime_ns, tamano)
+    return Draft202012Validator(esquema, format_checker=FormatChecker())
+
+
 def cargar_esquema(ruta: Path | None = None) -> dict[str, Any]:
-    """Carga el JSON Schema de la ficha. Falla si el archivo no es JSON."""
-    archivo = ruta or RUTA_ESQUEMA
-    return json.loads(archivo.read_text(encoding="utf-8"))
+    """Carga el JSON Schema de la ficha (cacheado por ruta, fecha y tamaño)."""
+    archivo = (ruta or RUTA_ESQUEMA).resolve()
+    stat = archivo.stat()
+    return _cargar_esquema_cacheado(str(archivo), stat.st_mtime_ns, stat.st_size)
 
 
 def normalizar(texto: str) -> str:
@@ -166,10 +184,17 @@ def validar_ficha(
             f"llegó {type(ficha).__name__}"
         ]
 
-    validador = Draft202012Validator(
-        esquema if esquema is not None else cargar_esquema(),
-        format_checker=FormatChecker(),
-    )
+    if esquema is not None:
+        validador = Draft202012Validator(
+            esquema,
+            format_checker=FormatChecker(),
+        )
+    else:
+        archivo = RUTA_ESQUEMA.resolve()
+        stat = archivo.stat()
+        validador = _compilar_validador_cacheado(
+            str(archivo), stat.st_mtime_ns, stat.st_size
+        )
     errores = [f"{_ruta(error)}: {error.message}" for error in validador.iter_errors(ficha)]
     errores.extend(_errores_de_cita(ficha, textos_por_url))
     return errores

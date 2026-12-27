@@ -8,7 +8,9 @@ tope ausente es un error, no un cero.
 
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -430,10 +432,12 @@ class Precios:
         return self.modelo(id_modelo).coste_usd(tokens_entrada, tokens_salida) * self.usd_por_eur
 
 
-def _leer_yaml(ruta: Path) -> dict[str, Any]:
-    """Lee un YAML y comprueba que la raíz sea un objeto."""
-    if not ruta.is_file():
-        raise ErrorConfiguracion(f"No existe el archivo de configuración: {ruta}")
+@lru_cache(maxsize=32)
+def _leer_yaml_cacheado(
+    ruta_str: str, mtime_ns: int, tamano: int
+) -> dict[str, Any]:
+    del mtime_ns, tamano
+    ruta = Path(ruta_str)
     try:
         datos = yaml.safe_load(ruta.read_text(encoding="utf-8"))
     except yaml.YAMLError as exc:
@@ -441,6 +445,15 @@ def _leer_yaml(ruta: Path) -> dict[str, Any]:
     if not isinstance(datos, dict):
         raise ErrorConfiguracion(f"{ruta.name} no contiene un objeto YAML en la raíz")
     return datos
+
+
+def _leer_yaml(ruta: Path) -> dict[str, Any]:
+    """Lee un YAML y comprueba que la raíz sea un objeto (cacheado por mtime)."""
+    if not ruta.is_file():
+        raise ErrorConfiguracion(f"No existe el archivo de configuración: {ruta}")
+    resuelta = ruta.resolve()
+    stat = resuelta.stat()
+    return deepcopy(_leer_yaml_cacheado(str(resuelta), stat.st_mtime_ns, stat.st_size))
 
 
 def _exigir(datos: dict[str, Any], clave: str, archivo: str) -> Any:

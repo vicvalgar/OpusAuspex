@@ -1,0 +1,9 @@
+# Normalizar finales de línea entre Windows y Linux/CI.
+* text=auto eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.png binary
+*.jpg binary
+*.webp binary
+*.woff2 binary
+*.sqlite binary

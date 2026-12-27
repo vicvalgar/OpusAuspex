@@ -83,6 +83,7 @@ from . import formularios
 from . import keywords as keywords_web
 from . import preferencias as preferencias_web
 from . import recordatorios as recordatorios_mod
+from . import seguridad as seguridad_mod
 
 #: Dirección de escucha. Es la única que se usa: el panel es local.
 HOST_POR_DEFECTO = "127.0.0.1"
@@ -216,6 +217,7 @@ def crear_app(
     dia_fijo = hoy
 
     app = FastAPI(title="OpusAuspex", docs_url=None, redoc_url=None, openapi_url=None)
+    seguridad_mod.registrar_middleware_seguridad(app)
     app.mount("/estatico", StaticFiles(directory=DIR_ESTATICO), name="estatico")
     plantillas = Jinja2Templates(directory=str(DIR_PLANTILLAS))
 
@@ -857,6 +859,8 @@ def crear_app(
             keywords_ofertas.recalcular_keywords(base, catalogo)
         return RedirectResponse(url="/keywords", status_code=303)
 
+    max_bytes_cv = 5 * 1024 * 1024  # 5 MB
+
     @app.post("/keywords/cv")
     async def subir_cv_keywords(
         archivo: UploadFile | None = File(None),
@@ -866,10 +870,18 @@ def crear_app(
         try:
             texto = ""
             if archivo is not None and (archivo.filename or "").strip():
-                contenido = await archivo.read()
+                contenido = await archivo.read(max_bytes_cv + 1)
+                if len(contenido) > max_bytes_cv:
+                    raise ValueError(
+                        "El archivo del CV supera el límite máximo permitido (5 MB)."
+                    )
                 texto = cv_mod.extraer_texto_cv(contenido, archivo.filename or "")
             else:
                 texto = texto_cv.strip()
+                if len(texto) > 200_000:
+                    raise ValueError(
+                        "El texto del CV supera el límite máximo permitido (200.000 caracteres)."
+                    )
 
             if not texto:
                 raise ValueError(
@@ -956,8 +968,16 @@ def crear_app(
         para lo que el proyecto no puede descargar (LinkedIn está en
         `dominios_prohibidos` de `config/fuentes.yaml`), así que la persona
         aporta el texto y el agente lo procesa sin tocar el sitio.
+        Acepta `?url=...&texto=...` para pre-rellenar desde el bookmarklet local.
         """
-        return formulario_pegada(request)
+        url_prefill = str(request.query_params.get("url") or "").strip()[:2000]
+        texto_prefill = str(request.query_params.get("texto") or "").strip()[:30000]
+        valores = {}
+        if url_prefill:
+            valores["url"] = url_prefill
+        if texto_prefill:
+            valores["texto"] = texto_prefill
+        return formulario_pegada(request, valores=valores or None)
 
     @app.post("/ofertas/pegar")
     async def guardar_pegada(request: Request) -> Response:

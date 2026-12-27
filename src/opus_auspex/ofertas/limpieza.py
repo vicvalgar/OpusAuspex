@@ -22,14 +22,17 @@ __all__ = [
     "ESTADOS_CANDIDATURA_ARCHIVABLES",
     "ESTADOS_CANDIDATURA_CERRADOS",
     "InformeLimpieza",
+    "InformePurgaCache",
     "archivar_candidaturas_antiguas",
     "archivar_ofertas_antiguas",
+    "compactar_base",
     "contar_ofertas_recientes",
     "es_oferta_reciente",
     "fecha_efectiva_oferta",
     "marcar_candidatura_archivada",
     "marcar_oferta_archivada",
     "parsear_fecha_iso",
+    "purgar_cache_y_trazas",
 ]
 
 #: Estados de candidatura que se pueden archivar automáticamente tras el plazo.
@@ -62,6 +65,97 @@ class InformeLimpieza:
     def ofertas_activas_despues(self) -> int:
         """Ofertas activas no archivadas que quedan visibles tras la pasada."""
         return max(0, self.ofertas_activas_antes - self.ofertas_activas_archivadas)
+
+
+@dataclass(frozen=True)
+class InformePurgaCache:
+    """Resumen de filas caducadas eliminadas de cachés y trazas del modelo."""
+
+    cache_paginas_borradas: int
+    cache_robots_borradas: int
+    interacciones_borradas: int
+    escritas: bool
+
+    @property
+    def total_borradas(self) -> int:
+        """Total de filas eliminadas entre las tres tablas."""
+        return (
+            self.cache_paginas_borradas
+            + self.cache_robots_borradas
+            + self.interacciones_borradas
+        )
+
+
+def purgar_cache_y_trazas(
+    conexion: sqlite3.Connection,
+    *,
+    dias_cache_paginas: int = 7,
+    horas_cache_robots: int = 24,
+    dias_interacciones: int | None = None,
+    ahora: datetime | None = None,
+    escribir: bool = True,
+) -> InformePurgaCache:
+    """Elimina entradas caducadas de `cache_paginas`, `cache_robots` y trazas."""
+    momento = ahora or ahora_utc()
+    corte_paginas = marca(momento - timedelta(days=max(0, dias_cache_paginas)))
+    corte_robots = marca(momento - timedelta(hours=max(0, horas_cache_robots)))
+    corte_interacciones = (
+        marca(momento - timedelta(days=max(0, dias_interacciones)))
+        if dias_interacciones is not None
+        else None
+    )
+
+    paginas = int(
+        conexion.execute(
+            "SELECT COUNT(*) FROM cache_paginas WHERE substr(descargado_en, 1, 19) < substr(?, 1, 19)",
+            (corte_paginas,),
+        ).fetchone()[0]
+    )
+    robots = int(
+        conexion.execute(
+            "SELECT COUNT(*) FROM cache_robots WHERE substr(descargado_en, 1, 19) < substr(?, 1, 19)",
+            (corte_robots,),
+        ).fetchone()[0]
+    )
+    interacciones = 0
+    if corte_interacciones is not None:
+        interacciones = int(
+            conexion.execute(
+                "SELECT COUNT(*) FROM interacciones_modelo WHERE substr(creado_en, 1, 19) < substr(?, 1, 19)",
+                (corte_interacciones,),
+            ).fetchone()[0]
+        )
+
+    if escribir and (paginas or robots or interacciones):
+        with conexion:
+            if paginas:
+                conexion.execute(
+                    "DELETE FROM cache_paginas WHERE substr(descargado_en, 1, 19) < substr(?, 1, 19)",
+                    (corte_paginas,),
+                )
+            if robots:
+                conexion.execute(
+                    "DELETE FROM cache_robots WHERE substr(descargado_en, 1, 19) < substr(?, 1, 19)",
+                    (corte_robots,),
+                )
+            if interacciones and corte_interacciones is not None:
+                conexion.execute(
+                    "DELETE FROM interacciones_modelo WHERE substr(creado_en, 1, 19) < substr(?, 1, 19)",
+                    (corte_interacciones,),
+                )
+
+    return InformePurgaCache(
+        cache_paginas_borradas=paginas,
+        cache_robots_borradas=robots,
+        interacciones_borradas=interacciones,
+        escritas=escribir,
+    )
+
+
+def compactar_base(conexion: sqlite3.Connection) -> None:
+    """Ejecuta `VACUUM` fuera de transacción para devolver espacio al disco."""
+    conexion.commit()
+    conexion.execute("VACUUM")
 
 
 def parsear_fecha_iso(valor: object) -> date | None:

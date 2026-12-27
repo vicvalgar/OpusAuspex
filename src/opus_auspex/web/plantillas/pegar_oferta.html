@@ -76,6 +76,22 @@
         <a class="enlace" href="/">Volver al ranking</a>
       </div>
     </form>
+
+    <details class="panel" style="margin-top: 1.5rem;">
+      <summary>Atajo de 1 clic desde el navegador (bookmarklet local)</summary>
+      <p class="secundario" style="margin-top: 0.75rem;">
+        Arrastra este enlace a tu barra de marcadores. Cuando abras manualmente una
+        oferta, haz clic en él para abrir este formulario pre-rellenado con la URL y
+        el texto seleccionado (o el cuerpo visible de la página). No descarga nada en
+        segundo plano.
+      </p>
+      <p style="margin-top: 0.5rem;">
+        <a class="boton boton-secundario boton-pequeno"
+           href="javascript:(function(){var t=(window.getSelection?String(window.getSelection()):'').trim()||(document.body?document.body.innerText:'').slice(0,12000);var u='http://127.0.0.1:8000/ofertas/pegar?url='+encodeURIComponent(location.href)+'&amp;texto='+encodeURIComponent(t);window.open(u,'_blank','noopener');})();">
+          Enviar a OpusAuspex
+        </a>
+      </p>
+    </details>
   </main>
 </body>
 </html>

@@ -3868,7 +3868,10 @@ def limpiar(opciones: list[str]) -> int:
     """Comando `limpiar`: archiva ofertas y candidaturas antiguas (sin modelo)."""
     dias_ofertas: int | None = None
     dias_candidaturas: int | None = None
+    dias_interacciones: int | None = None
     comprobar_urls = False
+    purgar_cache = False
+    compactar = False
     sin_guardar = False
 
     resto = list(opciones)
@@ -3878,6 +3881,32 @@ def limpiar(opciones: list[str]) -> int:
             sin_guardar = True
         elif opcion == "--comprobar-urls":
             comprobar_urls = True
+        elif opcion == "--purgar-cache":
+            purgar_cache = True
+        elif opcion == "--compactar":
+            compactar = True
+        elif opcion == "--dias-interacciones":
+            if not resto:
+                print(
+                    "Falta el número de días después de --dias-interacciones",
+                    file=sys.stderr,
+                )
+                return 2
+            try:
+                dias_interacciones = int(resto.pop(0))
+            except ValueError:
+                print(
+                    "El valor de --dias-interacciones debe ser un entero positivo.",
+                    file=sys.stderr,
+                )
+                return 2
+            if dias_interacciones < 1:
+                print(
+                    "El valor de --dias-interacciones debe ser al menos 1.",
+                    file=sys.stderr,
+                )
+                return 2
+            purgar_cache = True
         elif opcion == "--dias":
             if not resto:
                 print("Falta el número de días después de --dias", file=sys.stderr)
@@ -3919,7 +3948,7 @@ def limpiar(opciones: list[str]) -> int:
 
     try:
         verificacion = config.cargar_verificacion()
-        politica = config.cargar_fuentes() if comprobar_urls else None
+        politica = config.cargar_fuentes() if (comprobar_urls or purgar_cache) else None
     except config.ErrorConfiguracion as exc:
         print(f"No se puede limpiar: {exc}", file=sys.stderr)
         return 1
@@ -3932,6 +3961,7 @@ def limpiar(opciones: list[str]) -> int:
     )
 
     conexion = abrir_base()
+    informe_purga = None
     try:
         if comprobar_urls and politica is not None:
             print(f"Comprobando URLs activas recientes (<= {dias_of} días)...")
@@ -3951,6 +3981,16 @@ def limpiar(opciones: list[str]) -> int:
             dias_candidaturas=dias_cand,
             escribir=not sin_guardar,
         )
+        if purgar_cache and politica is not None:
+            informe_purga = limpieza_ofertas.purgar_cache_y_trazas(
+                conexion,
+                dias_cache_paginas=politica.cache_dias,
+                horas_cache_robots=politica.robots_cache_horas,
+                dias_interacciones=dias_interacciones,
+                escribir=not sin_guardar,
+            )
+        if compactar and not sin_guardar:
+            limpieza_ofertas.compactar_base(conexion)
     finally:
         conexion.close()
 
@@ -3964,6 +4004,14 @@ def limpiar(opciones: list[str]) -> int:
     print(f"  Archivadas por antigüedad (> {informe.dias_ofertas} días): {informe.ofertas_archivadas_antiguas}")
     print(f"  Candidaturas archivadas: {informe.candidaturas_archivadas}")
     print(f"  Ofertas activas visibles después: {informe.ofertas_activas_despues}")
+    if informe_purga is not None:
+        print(
+            f"  Caché purgada: {informe_purga.cache_paginas_borradas} páginas, "
+            f"{informe_purga.cache_robots_borradas} robots, "
+            f"{informe_purga.interacciones_borradas} interacciones"
+        )
+    if compactar and not sin_guardar:
+        print("  Base compactada (VACUUM).")
     if sin_guardar:
         print("No se guardó nada (--sin-guardar).")
     return 0
