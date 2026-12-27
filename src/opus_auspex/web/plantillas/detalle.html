@@ -23,6 +23,7 @@
       <a href="{{ detalle.web }}" target="_blank" rel="noopener noreferrer">Web de la empresa</a>
       {% endif %}
       <a class="enlace" href="/comparar?id1={{ detalle.empresa_id }}">Comparar con otras</a>
+      <a class="enlace" href="/empresa/{{ detalle.empresa_id }}/correo">Correo / Form</a>
     </p>
 
     {% if detalle.evaluada %}

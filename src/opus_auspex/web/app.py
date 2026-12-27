@@ -82,6 +82,7 @@ from . import edicion, exportacion, informe, ranking, triaje
 from . import ejecuciones as ejecuciones_mod
 from . import formularios
 from . import keywords as keywords_web
+from . import mensajes as mensajes_mod
 from . import preferencias as preferencias_web
 from . import recordatorios as recordatorios_mod
 from . import seguridad as seguridad_mod
@@ -438,6 +439,27 @@ def crear_app(
             request=request,
             name="detalle.html",
             context=contexto,
+        )
+
+    @app.get("/empresa/{empresa_id}/correo", response_class=HTMLResponse)
+    def borrador_correo_empresa(
+        request: Request,
+        empresa_id: int,
+        base: sqlite3.Connection = Depends(conexion),
+    ) -> Response:
+        """Borradores de correo en frío y formulario de prácticas (ES / EN, sin envío)."""
+        borradores = mensajes_mod.leer_borradores_empresa(base, empresa_id)
+        if borradores is None:
+            return plantillas.TemplateResponse(
+                request=request,
+                name="no_encontrada.html",
+                context={"empresa_id": empresa_id},
+                status_code=404,
+            )
+        return plantillas.TemplateResponse(
+            request=request,
+            name="empresa_mensaje.html",
+            context={"borrador": borradores["es"], "borrador_en": borradores["en"]},
         )
 
     @app.get("/empresa/{empresa_id}", response_class=HTMLResponse)
@@ -1125,10 +1147,19 @@ def crear_app(
                 context={"candidatura_id": candidatura_id},
                 status_code=404,
             )
+        borradores = mensajes_mod.leer_borradores_empresa(
+            base,
+            prep.candidatura.empresa_id,
+            oferta_titulo=prep.candidatura.oferta_titulo,
+        )
         return plantillas.TemplateResponse(
             request=request,
             name="candidatura_preparar.html",
-            context={"prep": prep},
+            context={
+                "prep": prep,
+                "borrador": borradores["es"] if borradores else None,
+                "borrador_en": borradores["en"] if borradores else None,
+            },
         )
 
     @app.post("/candidaturas/{candidatura_id}/evento")

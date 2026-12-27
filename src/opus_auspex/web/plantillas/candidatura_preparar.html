@@ -112,6 +112,13 @@
       {% endif %}
     </section>
 
+    {% if borrador %}
+    <section class="panel prep-seccion">
+      <h2>Borrador de correo y formulario</h2>
+      {% include "_borrador_correo.html" %}
+    </section>
+    {% endif %}
+
     <section class="panel prep-seccion">
       <h2>Timeline de la candidatura</h2>
       {% if prep.eventos %}

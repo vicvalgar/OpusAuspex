@@ -17,6 +17,24 @@
   {% set preset_sevilla = filtro_sevilla and filtro_datos and not filtro_con_oferta and not filtro_practicas and not filtro_primer_empleo and not filtro_sin_senior and not filtro_remoto and not filtro_recientes %}
 
   <main class="triaje-shell" id="triaje-card">
+    <div class="triaje-modos-rapidos" aria-label="Modos rápidos de triaje">
+      <a href="/triaje?datos=1&sin_senior=1&sevilla=1&remoto=1&con_oferta=1&recientes=1"
+         class="triaje-preset-pill {% if preset_recientes %}activa-preset{% endif %}">
+        Últimos {{ dias_recientes or 14 }} días <span class="triaje-preset-count">{{ conteos_presets.recientes_14d if conteos_presets else 0 }}</span>
+      </a>
+      <a href="/triaje?datos=1&primer_empleo=1&sevilla=1&remoto=1&con_oferta=1"
+         class="triaje-preset-pill {% if preset_primer_empleo %}activa-preset{% endif %}">
+        Primer empleo <span class="triaje-preset-count">{{ conteos_presets.primer_empleo if conteos_presets else 0 }}</span>
+      </a>
+      <a href="/triaje?datos=1&sin_senior=1&sevilla=1&remoto=1&con_oferta=1"
+         class="triaje-preset-pill {% if preset_sin_senior %}activa-preset{% endif %}">
+        Sin senior <span class="triaje-preset-count">{{ conteos_presets.sin_senior if conteos_presets else 0 }}</span>
+      </a>
+      <a href="/triaje?sevilla=1&datos=1"
+         class="triaje-preset-pill {% if preset_sevilla %}activa-preset{% endif %}">
+        Prospección local <span class="triaje-preset-count">{{ conteos_presets.prospeccion_sevilla if conteos_presets else 0 }}</span>
+      </a>
+    </div>
     <div class="triaje-barra">
       <details class="triaje-filtros-popover">
         <summary>

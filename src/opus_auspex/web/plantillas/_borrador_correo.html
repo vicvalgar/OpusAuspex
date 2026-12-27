@@ -1,0 +1,236 @@
+{# Bloque reutilizable de borradores (cold email y formulario web, ES / EN).
+   Compartido por `/empresa/{id}/correo` y `/candidaturas/{id}/preparar`.
+   Nunca envía correos: solo prepara texto editable con Copiar y enlace `mailto:`. #}
+{% if borrador %}
+<div class="borrador-modulo" data-borrador-root>
+  <div class="borrador-cabecera">
+    <p class="secundario borrador-nota-corta">
+      Textos breves listos para copiar (OpusAuspex no envía correos).
+      {% if borrador.web %}
+      Web: <a class="enlace" href="{{ borrador.web }}" target="_blank" rel="noopener noreferrer">{{ borrador.empresa }} ↗</a>
+      {% endif %}
+      {% if borrador.sector %}
+      · <span title="Referencia de sector en la base">{{ borrador.sector }}</span>
+      {% endif %}
+    </p>
+    {% if borrador_en %}
+    <div class="vista-switch" role="group" aria-label="Idioma del borrador">
+      <button type="button" class="vista-btn activa" data-lang-btn="es" aria-pressed="true">ES</button>
+      <button type="button" class="vista-btn" data-lang-btn="en" aria-pressed="false">EN</button>
+    </div>
+    {% endif %}
+  </div>
+
+  <div class="borrador-campos-contacto">
+    <label>
+      <span>Tu nombre (opcional, solo en este navegador)</span>
+      <input type="text" data-borrador-campo="nombre" placeholder="Ej: Alex Pérez">
+    </label>
+    <label>
+      <span>Programa y universidad (opcional)</span>
+      <input type="text" data-borrador-campo="programa" placeholder="Ej: Máster en Datos, Universidad X">
+    </label>
+    <label>
+      <span>Stack principal (opcional)</span>
+      <input type="text" data-borrador-campo="stack" placeholder="Ej: SQL, Power BI y Python">
+    </label>
+    <label>
+      <span>Teléfono / LinkedIn (opcional)</span>
+      <input type="text" data-borrador-campo="contacto" placeholder="Ej: 600 000 000 · linkedin.com/in/...">
+    </label>
+  </div>
+
+  <div class="borrador-grid">
+    <article class="borrador-bloque">
+      <div class="borrador-cabecera">
+        <h3 data-txt-es="Correo en frío (cold email)" data-txt-en="Cold email (EN)">Correo en frío (cold email)</h3>
+        <div class="borrador-acciones">
+          <button type="button" class="boton boton-pequeno boton-secundario" data-copiar-target="borrador-asunto" data-txt-es="Copiar asunto" data-txt-en="Copy subject">Copiar asunto</button>
+          <button type="button" class="boton boton-pequeno" data-copiar-target="borrador-correo" data-txt-es="Copiar correo" data-txt-en="Copy email">Copiar correo</button>
+          <a class="boton boton-pequeno boton-secundario" data-mailto-link href="{{ borrador.mailto_url }}" data-txt-es="Abrir en correo ↗" data-txt-en="Open in mail ↗">Abrir en correo ↗</a>
+        </div>
+      </div>
+
+      <label class="borrador-label">
+        <span data-txt-es="Asunto" data-txt-en="Subject">Asunto</span>
+        <input id="borrador-asunto" class="borrador-input" type="text" value="{{ borrador.asunto }}">
+      </label>
+
+      <label class="borrador-label">
+        <span data-txt-es="Mensaje" data-txt-en="Message">Mensaje</span>
+        <textarea id="borrador-correo" class="borrador-textarea borrador-textarea-alta" rows="11">{{ borrador.correo_cuerpo }}</textarea>
+      </label>
+      <p class="borrador-feedback secundario" data-copiar-feedback aria-live="polite"></p>
+    </article>
+
+    <article class="borrador-bloque">
+      <div class="borrador-cabecera">
+        <h3 data-txt-es="Formulario web" data-txt-en="Web form (EN)">Formulario web</h3>
+      </div>
+
+      <label class="borrador-label">
+        <span class="borrador-label-fila">
+          <span data-txt-es="Formación" data-txt-en="Education / Training">Formación</span>
+          <button type="button" class="boton boton-pequeno boton-secundario" data-copiar-target="borrador-formacion" data-txt-es="Copiar" data-txt-en="Copy">Copiar</button>
+        </span>
+        <textarea id="borrador-formacion" class="borrador-textarea" rows="4">{{ borrador.form_formacion }}</textarea>
+      </label>
+
+      <label class="borrador-label">
+        <span class="borrador-label-fila">
+          <span data-txt-es="¿Por qué quieres trabajar con nosotros?" data-txt-en="Why do you want to work with us?">¿Por qué quieres trabajar con nosotros?</span>
+          <button type="button" class="boton boton-pequeno boton-secundario" data-copiar-target="borrador-porque" data-txt-es="Copiar" data-txt-en="Copy">Copiar</button>
+        </span>
+        <textarea id="borrador-porque" class="borrador-textarea" rows="5">{{ borrador.form_por_que }}</textarea>
+      </label>
+      <p class="secundario" data-txt-es="Adjunta tu CV en PDF y revisa el selector de especialidad." data-txt-en="Attach your CV in PDF and check the specialty dropdown.">Adjunta tu CV en PDF y revisa el selector de especialidad.</p>
+    </article>
+  </div>
+
+  <script type="application/json" data-borrador-datos>
+    {{ {
+      "es": {
+        "asunto": borrador.asunto,
+        "correo": borrador.correo_cuerpo,
+        "formacion": borrador.form_formacion,
+        "porque": borrador.form_por_que
+      },
+      "en": {
+        "asunto": borrador_en.asunto if borrador_en else borrador.asunto,
+        "correo": borrador_en.correo_cuerpo if borrador_en else borrador.correo_cuerpo,
+        "formacion": borrador_en.form_formacion if borrador_en else borrador.form_formacion,
+        "porque": borrador_en.form_por_que if borrador_en else borrador.form_por_que
+      }
+    } | tojson }}
+  </script>
+</div>
+
+<script>
+  (function () {
+    document.querySelectorAll("[data-borrador-root]").forEach(function (raiz) {
+      var datosNode = raiz.querySelector("[data-borrador-datos]");
+      if (!datosNode) return;
+      var plantillas = JSON.parse(datosNode.textContent || "{}");
+      var asuntoEl = raiz.querySelector("#borrador-asunto");
+      var correoEl = raiz.querySelector("#borrador-correo");
+      var formacionEl = raiz.querySelector("#borrador-formacion");
+      var porqueEl = raiz.querySelector("#borrador-porque");
+      var mailtoEl = raiz.querySelector("[data-mailto-link]");
+      var feedback = raiz.querySelector("[data-copiar-feedback]");
+      var campos = ["nombre", "programa", "stack", "contacto"];
+      var inputs = {};
+      var idiomaActual = "es";
+
+      function leerPref(clave) {
+        try { return localStorage.getItem("opus_auspex_borrador_" + clave) || ""; } catch (e) { return ""; }
+      }
+      function guardarPref(clave, valor) {
+        try { localStorage.setItem("opus_auspex_borrador_" + clave, valor); } catch (e) {}
+      }
+
+      function actualizarMailto() {
+        if (!mailtoEl || !asuntoEl || !correoEl) return;
+        mailtoEl.href = "mailto:?subject=" + encodeURIComponent(asuntoEl.value) + "&body=" + encodeURIComponent(correoEl.value);
+      }
+
+      function aplicarPerfil(texto) {
+        var out = texto;
+        var nombre = inputs.nombre ? inputs.nombre.value.trim() : "";
+        var programa = inputs.programa ? inputs.programa.value.trim() : "";
+        var stack = inputs.stack ? inputs.stack.value.trim() : "";
+        if (nombre) out = out.replace(/\[Tu nombre\]|\[Your Name\]/g, nombre);
+        if (programa) out = out.replace(/\[tu programa y universidad\]|\[your program and university\]/g, programa);
+        if (stack) out = out.replace(/\[tu stack principal\]|\[your main stack\]/g, stack);
+        return out;
+      }
+
+      function renderizar() {
+        var base = plantillas[idiomaActual] || plantillas.es;
+        if (!base) return;
+        var contacto = inputs.contacto ? inputs.contacto.value.trim() : "";
+        if (asuntoEl) asuntoEl.value = base.asunto;
+        if (correoEl) {
+          var cuerpo = aplicarPerfil(base.correo);
+          correoEl.value = contacto ? (cuerpo + "\n" + contacto) : cuerpo;
+        }
+        if (formacionEl) formacionEl.value = aplicarPerfil(base.formacion);
+        if (porqueEl) porqueEl.value = aplicarPerfil(base.porque);
+        actualizarMailto();
+      }
+
+      function cambiarIdioma(lang) {
+        if (!plantillas[lang]) return;
+        idiomaActual = lang;
+        guardarPref("idioma", lang);
+        renderizar();
+        raiz.querySelectorAll("[data-lang-btn]").forEach(function (b) {
+          var activo = b.getAttribute("data-lang-btn") === lang;
+          b.classList.toggle("activa", activo);
+          b.setAttribute("aria-pressed", activo ? "true" : "false");
+        });
+        raiz.querySelectorAll("[data-txt-es][data-txt-en]").forEach(function (el) {
+          el.textContent = el.getAttribute("data-txt-" + lang);
+        });
+        if (feedback) feedback.textContent = "";
+      }
+
+      campos.forEach(function (c) {
+        var el = raiz.querySelector('[data-borrador-campo="' + c + '"]');
+        inputs[c] = el;
+        if (!el) return;
+        el.value = leerPref(c);
+        el.addEventListener("input", function () {
+          guardarPref(c, el.value.trim());
+          renderizar();
+        });
+      });
+
+      raiz.querySelectorAll("[data-lang-btn]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          cambiarIdioma(btn.getAttribute("data-lang-btn"));
+        });
+      });
+      if (asuntoEl) asuntoEl.addEventListener("input", actualizarMailto);
+      if (correoEl) correoEl.addEventListener("input", actualizarMailto);
+
+      var langGuardado = leerPref("idioma");
+      if (langGuardado === "en" && plantillas.en) {
+        cambiarIdioma("en");
+      } else {
+        renderizar();
+      }
+
+      raiz.querySelectorAll("[data-copiar-target]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          var target = raiz.querySelector("#" + btn.getAttribute("data-copiar-target"));
+          if (!target) return;
+          var texto = target.value;
+          var exito = function () {
+            var orig = btn.textContent;
+            btn.textContent = idiomaActual === "en" ? "Copied" : "Copiado";
+            if (feedback) {
+              feedback.textContent = idiomaActual === "en"
+                ? "Copied to clipboard."
+                : "Texto copiado al portapapeles.";
+            }
+            setTimeout(function () {
+              btn.textContent = btn.getAttribute("data-txt-" + idiomaActual) || orig;
+            }, 1500);
+          };
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(texto).then(exito).catch(function () {
+              target.select();
+              document.execCommand("copy");
+              exito();
+            });
+          } else {
+            target.select();
+            document.execCommand("copy");
+            exito();
+          }
+        });
+      });
+    });
+  })();
+</script>
+{% endif %}

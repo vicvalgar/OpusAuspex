@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Correo y formulario · {{ borrador.empresa }} · OpusAuspex</title>
+  <link rel="stylesheet" href="/estatico/estilos.css">
+</head>
+<body>
+  {% set pagina_activa = "candidaturas" %}
+  {% include "_nav.html" %}
+
+  <header class="cabecera">
+    <p class="volver">
+      <a class="enlace" href="/candidaturas">← Candidaturas</a>
+      ·
+      <a class="enlace" href="/empresa/{{ borrador.empresa_id }}">Ficha de {{ borrador.empresa }}</a>
+    </p>
+    <h1>{{ borrador.empresa }}</h1>
+    <p class="meta">
+      <span class="etiqueta">{{ "Prospección" if borrador.tipo_objetivo == "prospeccion" else "Oferta" }}</span>
+      {% if borrador.oferta_titulo %}<span><strong>{{ borrador.oferta_titulo }}</strong></span>{% endif %}
+      {% if borrador.sector %}<span>{{ borrador.sector }}</span>{% endif %}
+      <a class="enlace" href="/candidaturas/nueva?empresa_id={{ borrador.empresa_id }}">+ Crear candidatura</a>
+    </p>
+  </header>
+
+  <main class="contenedor-ancho">
+    <section class="panel">
+      {% include "_borrador_correo.html" %}
+    </section>
+  </main>
+</body>
+</html>
