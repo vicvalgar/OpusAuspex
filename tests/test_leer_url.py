@@ -712,3 +712,27 @@ def test_una_marca_propia_de_la_configuracion_rechaza_una_pagina_normal(
             _leer(conexion, otra_marca, reloj)
 
     assert _filas_en_cache(conexion, URL) == 0
+
+
+def test_portada_larga_con_bloque_404_oculto_no_se_descarta(
+    conexion: sqlite3.Connection,
+    politica: Politica,
+    reloj: RelojFalso,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Portadas SSR (Next.js/Astro) con fallback 404 oculto al inicio."""
+    texto_ssr = (
+        "404: This page could not be found.\n"
+        "This page could not be found.\n"
+        + "Software y analítica de datos a medida para empresas en España. " * 35
+    )
+    assert len(texto_ssr) >= 1500
+    monkeypatch.setattr(trafilatura, "extract", lambda *args, **kwargs: texto_ssr)
+
+    with respx.mock(assert_all_called=False) as router:
+        _robots_permite(router)
+        router.get(URL).mock(return_value=httpx.Response(200, text=HTML))
+        lectura = _leer(conexion, politica, reloj)
+
+    assert "Software y analítica de datos" in lectura.texto
+    assert _filas_en_cache(conexion, URL) == 1

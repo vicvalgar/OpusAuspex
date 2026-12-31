@@ -353,6 +353,8 @@ def _marca_pagina_inexistente(texto: str, politica: Politica) -> str | None:
     la lleva. Las marcas salen de `config/fuentes.yaml`; aquí no hay ninguna
     escrita a mano, porque cada sitio escribe su "no encontrada" a su manera.
     """
+    if len(texto.strip()) >= 1500:
+        return None
     ventana = sin_acentos(texto[:VENTANA_MARCADORES_CARACTERES]).lower()
     for marca in politica.marcadores_pagina_inexistente:
         normalizada = sin_acentos(marca).lower()
