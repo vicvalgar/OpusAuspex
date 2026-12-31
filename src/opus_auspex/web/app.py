@@ -83,6 +83,7 @@ from . import ejecuciones as ejecuciones_mod
 from . import formularios
 from . import keywords as keywords_web
 from . import mensajes as mensajes_mod
+from . import operaciones as operaciones_mod
 from . import preferencias as preferencias_web
 from . import recordatorios as recordatorios_mod
 from . import seguridad as seguridad_mod
@@ -222,6 +223,7 @@ def crear_app(
     seguridad_mod.registrar_middleware_seguridad(app)
     app.mount("/estatico", StaticFiles(directory=DIR_ESTATICO), name="estatico")
     plantillas = Jinja2Templates(directory=str(DIR_PLANTILLAS))
+    gestor_ops = operaciones_mod.GestorOperaciones(destino)
 
     def conexion() -> Iterator[sqlite3.Connection]:
         """Conexión por petición, con las migraciones al día."""
@@ -1655,6 +1657,57 @@ def crear_app(
                 "sedes": datos.sedes or [],
             })
         return JSONResponse({"ok": False, "error": "No se pudo generar el resumen local"}, status_code=500)
+
+    @app.get("/api/operaciones/estado")
+    def api_operaciones_estado() -> JSONResponse:
+        """Devuelve el estado del motor local y el progreso de la última tarea."""
+        motor = operaciones_mod.estado_motor_local()
+        return JSONResponse(
+            {
+                "motor": {
+                    "activo": motor.activo,
+                    "base_url": motor.base_url,
+                    "modelo": motor.modelo,
+                    "detalle": motor.detalle,
+                },
+                "tarea": gestor_ops.estado(),
+            }
+        )
+
+    @app.post("/operaciones/evaluar-aprobadas")
+    async def operaciones_evaluar_aprobadas(request: Request) -> Response:
+        """Lanza evaluación local para empresas aprobadas en triaje sin nota."""
+        datos = await formularios.leer_formulario(request)
+        volver = str(datos.get("volver") or "/").strip()
+        if not volver.startswith("/") or volver.startswith("//"):
+            volver = "/"
+        try:
+            limite = max(1, min(50, int(str(datos.get("limite") or "20"))))
+        except ValueError:
+            limite = 20
+        max_intentos = config.cargar_precios().presupuesto.max_intentos_por_empresa
+        with conexion_escritura() as base:
+            nombres = operaciones_mod.leer_aprobadas_sin_evaluar(
+                base, limite=limite, max_intentos=max_intentos
+            )
+            agotadas = operaciones_mod.contar_aprobadas_agotadas(
+                base, max_intentos=max_intentos
+            )
+        if not nombres and agotadas > 0:
+            ok = False
+            msg = (
+                f"No quedan aprobadas con intentos disponibles ({agotadas} "
+                f"agotaron el tope de {max_intentos} intentos)."
+            )
+        else:
+            ok, msg = gestor_ops.iniciar_evaluacion_lista(
+                nombres, tipo="evaluar_aprobadas"
+            )
+            if ok and agotadas > 0:
+                msg = f"{msg} ({agotadas} omitida(s) por agotar {max_intentos} intentos)."
+        sep = "&" if "?" in volver else "?"
+        clave = "op_msg" if ok else "op_err"
+        return RedirectResponse(f"{volver}{sep}" + urlencode({clave: msg}), status_code=303)
 
     return app
 
