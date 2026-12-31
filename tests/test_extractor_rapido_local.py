@@ -164,6 +164,22 @@ def test_helpers_dedup_y_redireccion_marca() -> None:
     assert _host_redirigido_de_empresa([aviso_redir], "Team EIFFEL", politica) == "https://eiffel.nl"
     assert (
         _host_redirigido_de_empresa(
+            ["https://onorca.dev: https://onorca.dev acabó en https://orca.dev/, fuera de la allowlist; no se usa el contenido"],
+            "ORCA Consulting",
+            politica,
+        )
+        == "https://orca.dev"
+    )
+    assert (
+        _host_redirigido_de_empresa(
+            ["https://svachat.com: https://svachat.com acabó en https://bima-bet-cakep-pol.com/, fuera de la allowlist"],
+            "Svachat Technologies",
+            politica,
+        )
+        is None
+    )
+    assert (
+        _host_redirigido_de_empresa(
             ["La descarga de https://www.linkedin.com/jobs sale de la allowlist"],
             "LinkedIn",
             politica,
@@ -181,3 +197,89 @@ def test_helpers_dedup_y_redireccion_marca() -> None:
     )
     resumen = seleccionar_parrafos_relevantes(texto, 120)
     assert "[...]" in resumen
+
+
+def test_reintento_respaldo_una_pagina_rutas_alta_senal_y_ddg_unico(
+    tmp_path: Path,
+) -> None:
+    from opus_auspex.tools.leer_url import Lectura
+
+    ficha_vacia = json.loads(
+        (Path(__file__).resolve().parents[1] / "data" / "ejemplo_ficha_FICTICIA.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    for sub in ficha_vacia["subnotas"].values():
+        sub["nota"] = 0
+        sub["no_verificado"] = True
+
+    ficha_mejor = json.loads(json.dumps(ficha_vacia))
+    ficha_mejor["subnotas"]["madurez_datos_y_stack"] = {
+        "nota": 6,
+        "evidencia": "Descripción de servicios de datos.",
+        "no_verificado": False,
+    }
+
+    class _ClienteFalso:
+        def __init__(self, ficha: dict) -> None:
+            self.modelo = "qwen-test"
+            self.prompt_sistema = "Solo JSON."
+            self._ficha = ficha
+            self.llamadas = 0
+
+        def pedir_ficha(self, dossier: str, *, textos_por_url=None) -> Respuesta:
+            self.llamadas += 1
+            return Respuesta(
+                datos=self._ficha,
+                cruda=json.dumps(self._ficha),
+                uso=Uso(tokens_entrada=500, tokens_salida=100),
+                reintentos=0,
+            )
+
+    primario = _ClienteFalso(ficha_vacia)
+    respaldo = _ClienteFalso(ficha_mejor)
+    con = db.preparar(tmp_path / "p0p1.sqlite")
+    res = investigar_rapido(
+        "Demo Una Pagina",
+        cliente=primario,  # type: ignore[arg-type]
+        cliente_respaldo=respaldo,  # type: ignore[arg-type]
+        conexion=con,
+        preparado=(
+            "https://demo1.example",
+            [Pagina(url="https://demo1.example", texto="Texto suficiente " * 30)],
+            [],
+        ),
+    )
+    assert primario.llamadas == 1
+    assert respaldo.llamadas == 1
+    assert res.ficha is not None
+    assert res.ficha["subnotas"]["madurez_datos_y_stack"]["nota"] == 6
+
+    urls_vistas: list[str] = []
+
+    def leer_rutas(url: str, **_) -> Lectura:
+        urls_vistas.append(url)
+        if url.endswith("/about"):
+            txt = "About Demo company data analytics engineering team in Spain. " * 12
+            return Lectura(url=url, texto=txt, http_status=200, content_type="text/html", bytes=len(txt), desde_cache=False, paginas_candidatas=())
+        if url == "https://demo1.example":
+            txt = "Portada simple de Demo con información corporativa suficiente. " * 12
+            return Lectura(url=url, texto=txt, http_status=200, content_type="text/html", bytes=len(txt), desde_cache=False, paginas_candidatas=())
+        raise DescargaFallida(f"HTTP 404 en {url}")
+
+    stats: dict[str, int] = {}
+    _, pags, _ = preparar_paginas_empresa(
+        "Demo Rutas",
+        conexion=con,
+        web_conocida="https://demo1.example",
+        max_paginas=2,
+        buscar_externo=True,
+        politica=cargar_fuentes(),
+        buscar_urls=lambda *_, **__: [],
+        leer=leer_rutas,
+        stats=stats,
+    )
+    con.close()
+    assert any(u.endswith("/about") for u in urls_vistas)
+    assert len(pags) == 2
+    assert stats["busquedas"] == 1

@@ -425,12 +425,17 @@ class GestorOperaciones:
                             tipos_oferta_activa=tipos_activos,
                             modalidad_oferta=mod_oferta,
                         )
-                        ficha_tiene_respaldo = bool(ficha_final.get("excluida")) or any(
+                        tiene_datos_con_fuente = any(
                             isinstance(d, dict) and d.get("tipo") != "no_verificado" and bool(d.get("fuentes"))
                             for d in (ficha_final.get("datos") or {}).values()
-                        ) or any(
-                            isinstance(s, dict) and not s.get("no_verificado")
-                            for s in (ficha_final.get("subnotas") or {}).values()
+                        )
+                        ficha_tiene_respaldo = (
+                            bool(ficha_final.get("excluida"))
+                            or tiene_datos_con_fuente
+                            or any(
+                                isinstance(s, dict) and not s.get("no_verificado")
+                                for s in (ficha_final.get("subnotas") or {}).values()
+                            )
                         )
                         if evaluacion.cobertura > 0 and ficha_tiene_respaldo:
                             guardar_evaluacion(
@@ -445,9 +450,14 @@ class GestorOperaciones:
                             evaluadas += 1
                         else:
                             fallos += 1
-                            motivo_cob = (
-                                f"sin citas verificables en la ficha (cobertura {evaluacion.cobertura:.2f})"
-                            )
+                            if evaluacion.cobertura == 0 and tiene_datos_con_fuente:
+                                motivo_cob = (
+                                    "sin subnotas verificables (sí hubo datos citados, cobertura 0.00)"
+                                )
+                            else:
+                                motivo_cob = (
+                                    f"sin citas verificables en la ficha (cobertura {evaluacion.cobertura:.2f})"
+                                )
                             _marcar_ultima_ejecucion_error(
                                 conexion, emp_id=emp_id, motivo=motivo_cob
                             )
@@ -513,7 +523,7 @@ def _formatear_motivo_con_avisos(motivo: str, avisos: tuple[str, ...] | list[str
     if not avisos:
         return motivo
     recortados = [
-        " ".join(str(a).split())[:140] for a in avisos[:3] if str(a).strip()
+        " ".join(str(a).split())[:240] for a in avisos[:3] if str(a).strip()
     ]
     if not recortados:
         return motivo

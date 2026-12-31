@@ -259,8 +259,18 @@ _SUBDOMINIOS_EMPLEO = (
     "apply.",
 )
 _RE_HOST_ABORTADO = re.compile(
-    r"La descarga de https?://([^/\s?#]+)\S*\s+sale de la allowlist",
+    r"(?:La descarga de|acab[oó] en)\s+https?://([^/\s?#,:]+)\S*(?:\s+sale de la allowlist|,\s*fuera de la allowlist)",
     re.IGNORECASE,
+)
+
+#: Rutas fijas de alta señal para rescatar empresas cuya portada no enlazó
+#: subpáginas (y el sitemap no aportó nada). Respeta siempre robots.txt.
+_RUTAS_ALTA_SENAL: tuple[str, ...] = (
+    "/about",
+    "/nosotros",
+    "/careers",
+    "/contacto",
+    "/aviso-legal",
 )
 
 
@@ -865,11 +875,31 @@ def preparar_paginas_empresa(
             if extra is not None and _es_pagina_util(extra.texto):
                 registrar_pagina(extra.url, extra.texto)
 
+    # Si portada + candidatas + sitemap dejaron solo 1 página, probar rutas
+    # fijas de alta señal respetando allowlist y robots.txt.
+    if web and len(paginas) == 1 and max_paginas > 1 and not any(_es_bloqueo_de_dominio(a) for a in avisos):
+        raiz_as = web.rstrip("/")
+        for ruta_as in _RUTAS_ALTA_SENAL:
+            if len(paginas) >= max_paginas:
+                break
+            url_as = raiz_as + ruta_as
+            if _clave_url_canonica(url_as) in urls_vistas:
+                continue
+            n_av_as = len(avisos)
+            extra_as = descargar(url_as)
+            if extra_as is not None and _es_pagina_util(extra_as.texto):
+                registrar_pagina(extra_as.url, extra_as.texto)
+            elif any(_es_bloqueo_de_dominio(a) for a in avisos[n_av_as:]):
+                break
+
     if buscar_externo and max_paginas_externas > 0 and not ddg_en_pausa:
         ext_urls: list[str] = []
-        consultas_ext = [f'"{empresa}" sancion OR multa OR ERE OR CNMC']
-        if not tiene_finanzas_multi_anio:
-            consultas_ext.append(f'"{empresa}" facturacion OR ingresos OR cuentas')
+        # Una sola consulta combinada reduce a la mitad la presión sobre
+        # DuckDuckGo HTML y evita cascadas de HTTP 202 (pausa global de 120s).
+        if tiene_finanzas_multi_anio:
+            consultas_ext = [f'"{empresa}" sancion OR multa OR ERE OR CNMC']
+        else:
+            consultas_ext = [f'"{empresa}" sancion OR ERE OR facturacion OR ingresos']
         extra_busq = {"cliente": cliente_http} if cliente_http is not None and buscar_urls is buscar_urls_permitidas else {}
         for q in consultas_ext:
             try:
@@ -1075,7 +1105,7 @@ def investigar_rapido(
         else:
             if (
                 cliente_respaldo is not None
-                and len(paginas) >= 2
+                and len(paginas) >= 1
                 and _todas_subnotas_no_verificadas(respuesta.datos)
             ):
                 uso_extra_in += respuesta.uso.tokens_entrada
