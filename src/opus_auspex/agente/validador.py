@@ -165,11 +165,35 @@ def _errores_de_cita(
     return errores
 
 
+def _errores_de_subnotas(ficha: dict[str, Any]) -> list[str]:
+    """Rechaza incoherencias entre `no_verificado: true` y una nota positiva."""
+    errores: list[str] = []
+    subnotas = ficha.get("subnotas")
+    if not isinstance(subnotas, dict):
+        return errores
+    for criterio, sub in subnotas.items():
+        if not isinstance(sub, dict):
+            continue
+        nota = sub.get("nota")
+        if (
+            sub.get("no_verificado") is True
+            and isinstance(nota, (int, float))
+            and not isinstance(nota, bool)
+            and float(nota) > 0
+        ):
+            errores.append(
+                f"subnotas.{criterio}: si 'no_verificado' es true, 'nota' debe ser 0 "
+                f"(o pon 'no_verificado': false si la nota {nota} está respaldada por las fuentes)"
+            )
+    return errores
+
+
 def validar_ficha(
     ficha: Any,
     *,
     textos_por_url: Mapping[str, str] | None = None,
     esquema: dict[str, Any] | None = None,
+    comprobar_coherencia_subnotas: bool = False,
 ) -> list[str]:
     """Valida la ficha y devuelve los errores legibles. Lista vacía = ficha válida.
 
@@ -197,4 +221,6 @@ def validar_ficha(
         )
     errores = [f"{_ruta(error)}: {error.message}" for error in validador.iter_errors(ficha)]
     errores.extend(_errores_de_cita(ficha, textos_por_url))
+    if comprobar_coherencia_subnotas:
+        errores.extend(_errores_de_subnotas(ficha))
     return errores

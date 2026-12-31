@@ -30,7 +30,7 @@ Reglas
 from __future__ import annotations
 
 from html.parser import HTMLParser
-from urllib.parse import urljoin, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 from opus_auspex.tools.texto import sin_acentos
 from opus_auspex.tools.urls import ESQUEMAS_PERMITIDOS, UrlInvalida, dominio, es_dominio_o_subdominio
@@ -64,11 +64,49 @@ PESOS_PALABRAS: dict[str, int] = {
     "aviso legal": 2,
     "informacion legal": 2,
     "legal notice": 2,
+    "practicas": 2,
+    "becas": 2,
+    "internships": 2,
+    "graduates": 2,
+    "estudiantes": 2,
+    "students": 2,
+    "investors": 2,
+    "annual report": 2,
+    "datos": 1,
+    "data": 1,
+    "engineering": 1,
     "sobre": 1,
     "about": 1,
     "company": 1,
     "empresa": 1,
 }
+
+#: Parámetros de query de analítica/seguimiento que generan URLs duplicadas.
+_PARAMS_TRACKING = frozenset(
+    {
+        "_gl",
+        "_ga",
+        "fbclid",
+        "gclid",
+        "msclkid",
+        "mc_cid",
+        "mc_eid",
+        "ref",
+        "source",
+    }
+)
+
+
+def _limpiar_query_tracking(query: str) -> str:
+    """Elimina parámetros de seguimiento (`utm_*`, `_gl`, `fbclid`, etc.)."""
+    if not query:
+        return ""
+    pares = [
+        (clave, valor)
+        for clave, valor in parse_qsl(query, keep_blank_values=False)
+        if clave.lower() not in _PARAMS_TRACKING and not clave.lower().startswith("utm_")
+    ]
+    return urlencode(pares, doseq=True)
 
 
 class _ExtractorEnlaces(HTMLParser):
@@ -182,9 +220,15 @@ def _url_candidata(href: str, url_base: str, host_base: str) -> str | None:
     if _es_archivo(partes.path):
         return None
 
-    # Sin fragmento: `#ofertas` es la misma página.
+    # Sin fragmento ni parámetros de tracking (`_gl`, `utm_*`, etc.).
     return urlunsplit(
-        (partes.scheme.lower(), partes.netloc, partes.path or "/", partes.query, "")
+        (
+            partes.scheme.lower(),
+            partes.netloc,
+            partes.path or "/",
+            _limpiar_query_tracking(partes.query),
+            "",
+        )
     )
 
 

@@ -208,3 +208,17 @@ def test_el_aviso_legal_es_candidato_porque_lleva_el_domicilio() -> None:
 
     assert "https://www.indragroup.com/aviso-legal" in urls
     assert "https://www.indragroup.com/legal/aviso-legal" in urls
+
+
+def test_deduplica_parametros_de_tracking_y_prioriza_practicas() -> None:
+    html = (
+        '<a href="/careers">Careers</a>'
+        '<a href="/careers?_gl=1*abc&utm_source=test&fbclid=xyz">Careers tracked</a>'
+        '<a href="/internships">Internships</a>'
+    )
+
+    urls = paginas_candidatas(html, URL_BASE, maximo=6)
+
+    assert urls.count("https://www.indragroup.com/careers") == 1
+    assert all("_gl=" not in u and "utm_" not in u and "fbclid=" not in u for u in urls)
+    assert "https://www.indragroup.com/internships" in urls

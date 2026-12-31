@@ -69,6 +69,9 @@ oficiales:            # prioridad 1 para reputación y conflictos
   - nombre: Registro Mercantil
     uso: "cuentas anuales"
     dominios: [registradores.org, www.registradores.org]
+  - nombre: SEC EDGAR
+    uso: "cuentas anuales auditadas 10-K (cotizadas en EE. UU.)"
+    dominios: [www.sec.gov, data.sec.gov]
   - nombre: Memorias anuales / EINF / informes de sostenibilidad
     uso: "plantilla, edad media, finanzas"
     dominios: []                    # se leen desde el dominio de cada empresa
@@ -145,6 +148,15 @@ plataformas_permitidas:   # solo páginas públicas, con rate limit y robots.txt
       /linkedin/jobs`). Es estrictamente opt-in: sin `MONID_API_KEY` en `.env`
       devuelve lista vacía sin realizar llamadas ni consumir saldo.
 
+  - nombre: Wikidata API
+    modo: "API JSON pública (plantilla, ingresos multi-año y web oficial)"
+    dominios: [www.wikidata.org]
+    nota: >-
+      API oficial de datos abiertos de Wikimedia (`wbsearchentities` y
+      `Special:EntityData`). Requiere User-Agent identificativo conforme a la
+      Wikimedia Robot Policy, rate limit de 1 req/s y caché en SQLite. Se usa
+      con filtro estricto anti-homónimos (`P31` y coincidencia con `P856`).
+
   # --- HTML: hay que parsear y respetar robots.txt en cada ejecución ---
   - nombre: Tecnoempleo
     modo: "páginas públicas"
@@ -161,6 +173,7 @@ plataformas_permitidas:   # solo páginas públicas, con rate limit y robots.txt
     dominios:
       - greenhouse.io
       - boards.greenhouse.io
+      - job-boards.greenhouse.io
       # Host del API del tablón de Greenhouse (S4): es el que consulta el
       # adaptador `greenhouse`, no el del portal.
       - boards-api.greenhouse.io

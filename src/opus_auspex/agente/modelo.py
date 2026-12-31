@@ -440,6 +440,7 @@ class ClienteModelo:
             datos,
             textos_por_url=textos_por_url,
             esquema=self.esquema,
+            comprobar_coherencia_subnotas=True,
         )
 
     def _llamar(

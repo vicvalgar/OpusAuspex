@@ -184,3 +184,21 @@ def test_el_error_de_una_cita_que_no_aparece_dice_cual_es() -> None:
         normalizar(fuente["cita"])[:40] in normalizar(error) for error in errores
     ), errores
     assert all(len(error) < 400 for error in errores), errores
+
+
+def test_rechaza_subnota_no_verificada_con_nota_positiva() -> None:
+    ficha = ficha_ficticia()
+    ficha["subnotas"]["madurez_datos_y_stack"] = {
+        "nota": 2,
+        "evidencia": "Microempresa con mención parcial.",
+        "no_verificado": True,
+    }
+
+    errores = validar_ficha(ficha, comprobar_coherencia_subnotas=True)
+
+    assert any(
+        "subnotas.madurez_datos_y_stack" in error and "no_verificado" in error
+        for error in errores
+    ), errores
+    # El valor por defecto mantiene compatibilidad con fichas legacy.
+    assert validar_ficha(ficha) == []

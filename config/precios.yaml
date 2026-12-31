@@ -127,5 +127,8 @@ presupuesto:
   # líneas por página anterior). Vive aquí, no en el código: es un tope de
   # gasto, y con 8 páginas llenas la ventana se llena y la calidad cae.
   max_caracteres_contexto: 12000
+  # Tope de caracteres del dossier único (single-shot) del extractor rápido
+  # para modelos locales (caben ~10k tokens sin acercarse a 32k/64k).
+  max_caracteres_dossier_rapido: 24000
   # Aviso en la web cuando el gasto del mes supera este importe.
   aviso_gasto_mensual_eur: 10

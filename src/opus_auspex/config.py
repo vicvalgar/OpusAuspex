@@ -302,6 +302,9 @@ class Presupuesto:
     max_candidatas_por_pasada: int
     max_caracteres_contexto: int
     aviso_gasto_mensual_eur: float
+    #: Tope de caracteres del dossier único en `extractor_rapido`. Opcional en
+    #: YAML antiguos: si falta, hereda `max_caracteres_contexto`.
+    max_caracteres_dossier_rapido: int = 12000
 
 
 @dataclass(frozen=True)
@@ -1525,6 +1528,14 @@ def cargar_precios(ruta: Path | None = None) -> Precios:
             "al menos 1; con 0 ninguna empresa se evaluaría nunca"
         )
 
+    max_ctx = int(topes["max_caracteres_contexto"])
+    max_dossier_rapido = int(topes.get("max_caracteres_dossier_rapido", max_ctx))
+    if max_dossier_rapido <= 0:
+        raise ErrorConfiguracion(
+            f"'max_caracteres_dossier_rapido' en {nombre}:presupuesto tiene que "
+            "ser mayor que cero"
+        )
+
     return Precios(
         version=int(_exigir(datos, "version", nombre)),
         moneda_facturacion=str(_exigir(datos, "moneda_facturacion", nombre)),
@@ -1545,7 +1556,8 @@ def cargar_precios(ruta: Path | None = None) -> Precios:
             max_intentos_por_empresa=max_intentos,
             max_ofertas_por_pasada_empleador=max_empleador,
             max_candidatas_por_pasada=max_candidatas,
-            max_caracteres_contexto=int(topes["max_caracteres_contexto"]),
+            max_caracteres_contexto=max_ctx,
+            max_caracteres_dossier_rapido=max_dossier_rapido,
             aviso_gasto_mensual_eur=float(topes["aviso_gasto_mensual_eur"]),
         ),
     )
