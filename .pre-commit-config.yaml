@@ -1,0 +1,21 @@
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: check-merge-conflict
+      - id: check-yaml
+      - id: check-json
+      - id: check-added-large-files
+        args: ["--maxkb=5000"]
+      - id: detect-private-key
+      - id: mixed-line-ending
+        args: ["--fix=lf"]
+        exclude: '\.(bat|cmd)$'
+
+  - repo: local
+    hooks:
+      - id: ruff-critical
+        name: ruff (errores críticos de sintaxis y nombres)
+        entry: ruff check --select E9,F63,F7,F82
+        language: system
+        types: [python]
