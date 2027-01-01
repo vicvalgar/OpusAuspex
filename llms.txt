@@ -17,17 +17,18 @@
 - `docs/07_CONEXION_AGENTES.md`: Step-by-step guide (Spanish).
 - `config/`: `criterios.yaml`, `fuentes.yaml`, `precios.yaml`, `keywords.yaml`.
 - `src/opus_auspex/cli.py`: Main CLI entrypoint (`python -m opus_auspex <command>`).
-- `src/opus_auspex/agente/`: Research loop, OpenAI-compatible LLM client, budget guard, verifier, deterministic scorer, reverification.
+- `src/opus_auspex/agente/`: Single-shot `[FUENTE: URL]` extractor (`extractor_rapido.py`), research loop, OpenAI-compatible LLM client, budget guard, verifier, v7 6-criteria deterministic scorer, hardened second pass, reverification.
+- `src/opus_auspex/tools/`: Allowlisted `leer_url` (PDF via `pypdf`, soft-404 SSR guard), SPA payload filter, DDG HTML circuit-breaker, zero-LLM enrichers (`enriquecer_ats.py`, `enriquecer_sec.py`, `enriquecer_wikidata.py`, `geo_osm.py`), shared `SSLContext` (`http.py`), and job/ATS adapters (`manfred`, `tecnoempleo`, `remoteok`, `arbeitnow`, `himalayas`, `jobicy`, `greenhouse`, `lever`, `ashby`, `smartrecruiters`, `recruitee`, `teamtailor`, optional `monid`).
 - `src/opus_auspex/ofertas/`: Ingestion, IMAP read-only email alerts, deterministic filter, distance matrix, cleanup/archiving (`limpieza.py`), keywords, CV matcher.
-- `src/opus_auspex/datos/`: SQLite connection and numbered migrations (`001`–`017`) + `v_resumen` view.
-- `src/opus_auspex/web/`: Localhost-only (`127.0.0.1`) FastAPI + Jinja2 UI (`/`, `/triaje`, `/preferencias`, `/keywords`, `/candidaturas`, `/ofertas/pegar`, `/comparar`, `/informe`, `/recordatorios`, `/ejecuciones`).
+- `src/opus_auspex/datos/`: SQLite connection, DB signature cache, and numbered migrations (`001`–`022`) + `v_resumen` view (including geo precision and performance indexes).
+- `src/opus_auspex/web/`: Hardened localhost-only (`127.0.0.1`) FastAPI + Jinja2 UI with anti-CSRF middleware (`seguridad.py`), formula-safe exports, ES/EN drafts (`/empresa/{id}/correo`), bookmarklet pre-fill (`/ofertas/pegar`), and local operations status (`/api/operaciones/estado`, `/operaciones/evaluar-aprobadas`).
 
 ## CLI Commands for Agents
 
 - `python -m opus_auspex doctor [--sin-red]`: Validate config, schema, DB, and optionally test the LLM endpoint.
 - `python -m opus_auspex ofertas [--solo-bandeja] [--reclasificar] [--sin-guardar]`: Ingest & classify offers deterministically (no LLM cost).
 - `python -m opus_auspex correo [--sin-guardar]`: Read-only IMAP ingestion of job alert emails.
-- `python -m opus_auspex limpiar [--dias 14] [--candidaturas-dias 30] [--comprobar-urls] [--sin-guardar]`: Archive expired/old offers and stale closed candidaturas (no LLM cost; `--comprobar-urls` checks live HTTP status and closed-job banners via allowlisted `leer_url`).
+- `python -m opus_auspex limpiar [--dias 14] [--candidaturas-dias 30] [--dias-interacciones N] [--comprobar-urls] [--purgar-cache] [--compactar] [--sin-guardar]`: Archive expired/old offers and stale closed candidaturas, purge expired caches, and `VACUUM` SQLite (no LLM cost; `--comprobar-urls` checks live HTTP status and closed-job banners via allowlisted `leer_url`).
 - `python -m opus_auspex descubrir [--sin-guardar]` / `tanda [--sin-guardar]` / `lote <file>`: Prospecting & bounded-budget company evaluation.
 - `python -m opus_auspex investigar "Company"` / `evaluar "Company" [--sin-guardar]`: Single-company research & scoring.
 - `python -m opus_auspex reverificar [--sin-guardar]`: Check favorite company offers + delta-reverify stale favorites.
