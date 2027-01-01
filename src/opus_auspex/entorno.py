@@ -10,6 +10,7 @@ necesitamos es un subconjunto mínimo y así el arranque no depende de nada.
 
 from __future__ import annotations
 
+from functools import lru_cache
 from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parents[2]
@@ -28,16 +29,12 @@ CLAVES_OBLIGATORIAS = (
 )
 
 
-def leer_env(ruta: Path | None = None) -> dict[str, str]:
-    """Devuelve las variables del `.env` como diccionario.
-
-    Si el archivo no existe devuelve un diccionario vacío: la ausencia de `.env`
-    es un estado normal en una instalación nueva, no un error de parseo.
-    """
-    archivo = ruta or RUTA_ENV_POR_DEFECTO
-    if not archivo.is_file():
-        return {}
-
+@lru_cache(maxsize=16)
+def _leer_env_cacheado(
+    ruta_str: str, mtime_ns: int, tamano: int
+) -> tuple[tuple[str, str], ...]:
+    del mtime_ns, tamano
+    archivo = Path(ruta_str)
     variables: dict[str, str] = {}
     for numero, linea in enumerate(archivo.read_text(encoding="utf-8").splitlines(), start=1):
         limpia = linea.strip()
@@ -52,7 +49,21 @@ def leer_env(ruta: Path | None = None) -> dict[str, str]:
         if len(valor) >= 2 and valor[0] == valor[-1] and valor[0] in {'"', "'"}:
             valor = valor[1:-1]
         variables[clave] = valor
-    return variables
+    return tuple(variables.items())
+
+
+def leer_env(ruta: Path | None = None) -> dict[str, str]:
+    """Devuelve las variables del `.env` como diccionario.
+
+    Si el archivo no existe devuelve un diccionario vacío: la ausencia de `.env`
+    es un estado normal en una instalación nueva, no un error de parseo.
+    """
+    archivo = ruta or RUTA_ENV_POR_DEFECTO
+    if not archivo.is_file():
+        return {}
+    resuelto = archivo.resolve()
+    st = resuelto.stat()
+    return dict(_leer_env_cacheado(str(resuelto), st.st_mtime_ns, st.st_size))
 
 
 def claves_faltantes(variables: dict[str, str]) -> list[str]:

@@ -15,8 +15,12 @@ import httpx
 
 from opus_auspex.config import Politica
 from opus_auspex.tools.fuentes import Atribucion, ErrorFuente, FuenteSpec, Oferta
-from opus_auspex.tools.limite import LimitadorPorDominio, limitador_desde_politica
-from opus_auspex.tools.texto import sin_acentos
+from opus_auspex.tools.fuentes._comun import (
+    extraer_lista_clave,
+    filtrar_ofertas,
+    pedir_json_fuente,
+)
+from opus_auspex.tools.limite import LimitadorPorDominio
 
 ID = "ashby"
 URL_TABLON = "https://api.ashbyhq.com/posting-api/job-board/{token}"
@@ -45,63 +49,36 @@ def run(
         raise ErrorFuente(f"Token de Ashby no válido: {limpio!r}")
 
     url = URL_TABLON.format(token=limpio)
-    propio = cliente is None
-    cliente_http = cliente or httpx.Client(
-        timeout=politica.timeout_seg,
-        headers={"User-Agent": politica.user_agent},
+    datos = pedir_json_fuente(
+        ID,
+        url,
+        politica=politica,
+        cliente=cliente,
+        limitador=limitador,
+        esperar=esperar,
+        comprobar_allowlist=False,
     )
-    lim = limitador or limitador_desde_politica(politica, esperar=esperar)
-    try:
-        lim.esperar_turno("api.ashbyhq.com")
-        resp = cliente_http.get(url)
-    except httpx.HTTPError as exc:
-        raise ErrorFuente(f"No se pudo leer Ashby ({limpio}): {exc}") from exc
-    finally:
-        if propio:
-            cliente_http.close()
+    jobs = extraer_lista_clave(ID, datos, "jobs")
 
-    if resp.status_code != 200:
-        raise ErrorFuente(f"Ashby devolvió HTTP {resp.status_code} para {limpio}")
-    try:
-        datos = resp.json()
-    except ValueError as exc:
-        raise ErrorFuente(f"Ashby no devolvió JSON válido para {limpio}: {exc}") from exc
-
-    jobs = datos.get("jobs")
-    if not isinstance(jobs, list):
-        raise ErrorFuente("Respuesta de Ashby sin lista 'jobs'")
-
-    palabras_norm = [sin_acentos(p).lower() for p in palabras if p.strip()]
-    ubic_norm = sin_acentos(ubicacion).lower() if ubicacion and ubicacion.strip() else ""
     salida: list[Oferta] = []
     for item in jobs:
-        if not isinstance(item, dict):
-            continue
         titulo = str(item.get("title") or "").strip()
         job_url = str(item.get("jobUrl") or item.get("applyUrl") or "").strip()
         if not titulo or not job_url:
             continue
-        loc = str(item.get("location") or "").strip()
-        if palabras_norm:
-            haystack = sin_acentos(titulo).lower()
-            if not any(p in haystack for p in palabras_norm):
-                continue
-        if ubic_norm and ubic_norm not in sin_acentos(loc).lower():
-            continue
-        modalidad = "Remoto" if item.get("isRemote") is True else ""
         salida.append(
             {
                 "titulo": titulo,
                 "empresa": empresa.strip(),
                 "url": job_url,
-                "ubicacion": loc,
-                "modalidad": modalidad,
+                "ubicacion": str(item.get("location") or "").strip(),
+                "modalidad": "Remoto" if item.get("isRemote") is True else "",
                 "fecha_publicacion": str(item.get("publishedAt") or ""),
                 "descripcion": str(item.get("descriptionPlain") or ""),
                 "fuente": ID,
             }
         )
-    return salida
+    return filtrar_ofertas(salida, palabras, ubicacion, solo_titulo=True)
 
 
 SPEC = FuenteSpec(

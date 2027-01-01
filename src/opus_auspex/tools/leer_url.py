@@ -45,6 +45,7 @@ from opus_auspex.config import Politica, cargar_fuentes
 from opus_auspex.tools import robots
 from opus_auspex.tools.cache import ahora_utc, marca, vigente
 from opus_auspex.tools.extraer import extraer_texto
+from opus_auspex.tools.http import crear_cliente_http
 from opus_auspex.tools.limite import LimitadorPorDominio
 from opus_auspex.tools.paginas import paginas_candidatas
 from opus_auspex.tools.robots import RobotsDeniega
@@ -253,7 +254,7 @@ def _cliente_por_defecto(
                 "config/fuentes.yaml; se aborta antes de la petición"
             )
 
-    return httpx.Client(
+    return crear_cliente_http(
         timeout=politica.timeout_seg,
         headers={"User-Agent": politica.user_agent},
         follow_redirects=True,

@@ -8,7 +8,7 @@ tope ausente es un error, no un cero.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from copy import deepcopy
 from dataclasses import dataclass
 from functools import lru_cache
@@ -17,7 +17,7 @@ from typing import Any
 
 import yaml
 
-from opus_auspex.tools.texto import sin_acentos
+from opus_auspex.tools.texto import normalizar_busqueda, sin_acentos
 
 RAIZ = Path(__file__).resolve().parents[2]
 DIR_CONFIG = RAIZ / "config"
@@ -383,6 +383,14 @@ class DefinicionKeyword:
     estado_cv: str
 
 
+@lru_cache(maxsize=8)
+def _mapa_estado_cv(catalogo: CatalogoKeywords) -> dict[str, str]:
+    return {
+        sin_acentos(kw.nombre).strip().lower(): kw.estado_cv
+        for kw in catalogo.keywords
+    }
+
+
 @dataclass(frozen=True)
 class CatalogoKeywords:
     """Catálogo completo de keywords agrupadas por categoría y estado de CV."""
@@ -398,10 +406,7 @@ class CatalogoKeywords:
     def estado_de(self, nombre: str) -> str:
         """Devuelve `tengo` o `falta` para una keyword."""
         clave = sin_acentos(nombre).strip().lower()
-        for kw in self.keywords:
-            if sin_acentos(kw.nombre).strip().lower() == clave:
-                return kw.estado_cv
-        return "falta"
+        return _mapa_estado_cv(self).get(clave, "falta")
 
 
 @dataclass(frozen=True)
@@ -451,6 +456,26 @@ def _leer_yaml_cacheado(
     return datos
 
 
+@lru_cache(maxsize=64)
+def _cargar_objeto_cacheado(
+    cargador: Callable[[Path], Any],
+    ruta_str: str,
+    mtime_ns: int,
+    tamano: int,
+) -> Any:
+    del mtime_ns, tamano
+    return cargador(Path(ruta_str))
+
+
+def _cargar_archivo(ruta: Path, cargador: Callable[[Path], Any]) -> Any:
+    """Cachea el objeto validado por `(cargador, ruta, mtime_ns, tamano)`."""
+    if not ruta.is_file():
+        raise ErrorConfiguracion(f"No existe el archivo de configuración: {ruta}")
+    resuelta = ruta.resolve()
+    stat = resuelta.stat()
+    return _cargar_objeto_cacheado(cargador, str(resuelta), stat.st_mtime_ns, stat.st_size)
+
+
 def _leer_yaml(ruta: Path) -> dict[str, Any]:
     """Lee un YAML y comprueba que la raíz sea un objeto (cacheado por mtime)."""
     if not ruta.is_file():
@@ -467,18 +492,50 @@ def _exigir(datos: dict[str, Any], clave: str, archivo: str) -> Any:
     return datos[clave]
 
 
-def clave_zona(texto: str) -> str:
-    """Clave de comparación de zonas: minúsculas, sin tildes y con un espacio.
+def _exigir_entero_positivo(
+    valor: Any, nombre_campo: str, archivo: str, *, motivo_cero: str = ""
+) -> int:
+    """Valida que `valor` sea entero (no booleano) y > 0."""
+    if isinstance(valor, bool) or not isinstance(valor, int):
+        raise ErrorConfiguracion(
+            f"{nombre_campo} en {archivo} tiene que ser un número entero; llegó {valor!r}"
+        )
+    if valor <= 0:
+        extra = f"; {motivo_cero}" if motivo_cero else f"; llegó {valor!r}"
+        raise ErrorConfiguracion(
+            f"{nombre_campo} en {archivo} tiene que ser mayor que cero{extra}"
+        )
+    return valor
 
-    "Aerópolis", "AEROPOLIS" y "  aéroPolis " son la misma zona. Vive aquí
-    porque la tabla de tiempos es configuración: la validación y la búsqueda de
-    `opus_auspex.ofertas.distancia` tienen que usar exactamente la misma clave, y si
-    cada una normalizara a su manera una zona podría validar y no encontrarse.
-    """
-    sin_puntuacion = "".join(
-        caracter if caracter.isalnum() else " " for caracter in sin_acentos(texto).lower()
-    )
-    return " ".join(sin_puntuacion.split())
+
+def _validar_direcciones_exactas(
+    valores: list[Any], campo: str, archivo: str
+) -> tuple[str, ...]:
+    """Valida una lista blanca de direcciones completas sin comodines."""
+    salida: list[str] = []
+    for valor in valores:
+        if not isinstance(valor, str) or not valor.strip():
+            raise ErrorConfiguracion(
+                f"Dirección inválida en '{campo}' de 'correo' en {archivo}: {valor!r}"
+            )
+        direccion = valor.strip().lower()
+        if "*" in direccion or "?" in direccion:
+            raise ErrorConfiguracion(
+                f"'{campo}' de 'correo' en {archivo} no admite comodines: {valor!r}. "
+                "Son direcciones exactas: un comodín abriría la lista entera"
+            )
+        if not _es_direccion(direccion):
+            raise ErrorConfiguracion(
+                f"'{campo}' de 'correo' en {archivo} son direcciones completas, "
+                f"no dominios: {valor!r}"
+            )
+        salida.append(direccion)
+    return tuple(salida)
+
+
+def clave_zona(texto: str) -> str:
+    """Clave de comparación de zonas: minúsculas, sin tildes y con un espacio."""
+    return normalizar_busqueda(texto)
 
 
 def clave_de_ubicacion(texto: str) -> str:
@@ -536,6 +593,10 @@ def _recolectar_dominios(fuentes: dict[str, Any], archivo: str) -> tuple[frozens
 def cargar_fuentes(ruta: Path | None = None) -> Politica:
     """Carga `config/fuentes.yaml` y devuelve la política de descarga."""
     archivo = ruta or (DIR_CONFIG / "fuentes.yaml")
+    return _cargar_archivo(archivo, _parsear_fuentes)
+
+
+def _parsear_fuentes(archivo: Path) -> Politica:
     datos = _leer_yaml(archivo)
     nombre = archivo.name
 
@@ -619,28 +680,12 @@ def cargar_fuentes(ruta: Path | None = None) -> Politica:
 
 
 def cargar_agencias(ruta: Path | None = None) -> tuple[Agencia, ...]:
-    """Carga el bloque `agencias` de `config/fuentes.yaml`.
-
-    Una agencia es una empresa que **publica ofertas para terceros**, así que su
-    nombre no dice quién contrata. La lista sirve para marcar esas ofertas y no
-    gastar en ellas la extracción del empleador real.
-
-    Va en un cargador aparte y no dentro de `cargar_fuentes` por dos motivos.
-    Primero, porque sus dominios **no** son fuentes: si `agencias` entrara en
-    `SECCIONES_CON_DOMINIOS`, la allowlist estricta empezaría a permitir
-    descargar páginas de la agencia, que es justo lo que la política de descarga
-    no quiere. Segundo, porque un archivo de fuentes sin este bloque debe poder
-    seguir cargándose: lo que no puede pasar es que `cargar_agencias` devuelva
-    una lista vacía en silencio, porque entonces la detección no marcaría nada y
-    nadie se enteraría.
-
-    Se exige: bloque presente y no vacío, `nombre` no vacío, `dominios`
-    presente (aunque sea `[]`), clave normalizada de al menos
-    `MIN_CARACTERES_AGENCIA` y sin repetidos. Un nombre repetido haría depender
-    el resultado del orden de la lista, que es lo que no puede pasar en una
-    detección determinista.
-    """
+    """Carga el bloque `agencias` de `config/fuentes.yaml`."""
     archivo = ruta or (DIR_CONFIG / "fuentes.yaml")
+    return _cargar_archivo(archivo, _parsear_agencias)
+
+
+def _parsear_agencias(archivo: Path) -> tuple[Agencia, ...]:
     datos = _leer_yaml(archivo)
     nombre = archivo.name
 
@@ -706,24 +751,12 @@ def cargar_agencias(ruta: Path | None = None) -> tuple[Agencia, ...]:
 
 
 def cargar_correo(ruta: Path | None = None) -> Correo:
-    """Carga el bloque `correo` de `config/fuentes.yaml` (S5).
-
-    Va en un cargador aparte y no dentro de `cargar_fuentes` porque el correo no
-    es una fuente web: no tiene dominios que descargar y su `buzon` vacío es un
-    estado normal (la función está apagada), no un error. Lo que **sí** es un
-    error es una errata que apagaría una salvaguarda sin que nadie lo note:
-
-    - `puerto` que no es un entero entre 1 y 65535 (con comillas es texto).
-    - `remitentes` que no es una lista, o con una entrada con `@` o sin punto:
-      una dirección o un dominio suelto no casarían nunca con el remitente real.
-    - `buzon` con texto que no es una dirección.
-    - `reenviadores` que no es una lista, o con una entrada que no es una
-      dirección completa o que lleva comodines (S6): `*@gmail.com` abriría la
-      lista entera y dejaría de ser una lista blanca.
-    - un buzón **encendido** sin ningún remitente aceptado: aceptaría cero
-      correos y parecería que el buzón no recibe nada.
-    """
+    """Carga el bloque `correo` de `config/fuentes.yaml` (S5)."""
     archivo = ruta or (DIR_CONFIG / "fuentes.yaml")
+    return _cargar_archivo(archivo, _parsear_correo)
+
+
+def _parsear_correo(archivo: Path) -> Correo:
     datos = _leer_yaml(archivo)
     nombre = archivo.name
 
@@ -795,59 +828,22 @@ def cargar_correo(ruta: Path | None = None) -> Correo:
             )
         remitentes.append(dominio)
 
-    reenviadores_brutos = _exigir_lista(
-        bloque["reenviadores"], "reenviadores de 'correo'", f"{nombre}:correo"
+    reenviadores = _validar_direcciones_exactas(
+        _exigir_lista(
+            bloque["reenviadores"], "reenviadores de 'correo'", f"{nombre}:correo"
+        ),
+        "reenviadores",
+        nombre,
     )
-    reenviadores: list[str] = []
-    for reenviador in reenviadores_brutos:
-        if not isinstance(reenviador, str) or not reenviador.strip():
-            raise ErrorConfiguracion(
-                f"Dirección inválida en 'reenviadores' de 'correo' en {nombre}: "
-                f"{reenviador!r}"
-            )
-        direccion = reenviador.strip().lower()
-        if "*" in direccion or "?" in direccion:
-            raise ErrorConfiguracion(
-                "'reenviadores' de 'correo' en "
-                f"{nombre} no admite comodines: {reenviador!r}. Son direcciones "
-                "exactas, una por línea (por ejemplo 'alguien@gmail.com'): un "
-                "comodín abriría la lista entera y dejaría de ser lista blanca"
-            )
-        if not _es_direccion(direccion):
-            raise ErrorConfiguracion(
-                "'reenviadores' de 'correo' en "
-                f"{nombre} son direcciones completas, no dominios: "
-                f"{reenviador!r}. Se escribe con su arroba (por ejemplo "
-                "'alguien@gmail.com'); el dominio suelto no casaría con ningún "
-                "remitente"
-            )
-        reenviadores.append(direccion)
-
-    destinatarios_brutos = _exigir_lista(
-        bloque["destinatarios_aceptados"],
-        "destinatarios_aceptados de 'correo'",
-        f"{nombre}:correo",
+    destinatarios_aceptados = _validar_direcciones_exactas(
+        _exigir_lista(
+            bloque["destinatarios_aceptados"],
+            "destinatarios_aceptados de 'correo'",
+            f"{nombre}:correo",
+        ),
+        "destinatarios_aceptados",
+        nombre,
     )
-    destinatarios_aceptados: list[str] = []
-    for aceptado in destinatarios_brutos:
-        if not isinstance(aceptado, str) or not aceptado.strip():
-            raise ErrorConfiguracion(
-                "Dirección inválida en 'destinatarios_aceptados' de 'correo' en "
-                f"{nombre}: {aceptado!r}"
-            )
-        direccion = aceptado.strip().lower()
-        if "*" in direccion or "?" in direccion:
-            raise ErrorConfiguracion(
-                "'destinatarios_aceptados' de 'correo' en "
-                f"{nombre} no admite comodines: {aceptado!r}. Son direcciones "
-                "exactas: un comodín abriría la lista entera"
-            )
-        if not _es_direccion(direccion):
-            raise ErrorConfiguracion(
-                "'destinatarios_aceptados' de 'correo' en "
-                f"{nombre} son direcciones completas, no dominios: {aceptado!r}"
-            )
-        destinatarios_aceptados.append(direccion)
 
     if buzon and not remitentes:
         raise ErrorConfiguracion(
@@ -863,8 +859,8 @@ def cargar_correo(ruta: Path | None = None) -> Correo:
         carpeta=carpeta.strip(),
         buzon=buzon,
         remitentes=tuple(remitentes),
-        reenviadores=tuple(reenviadores),
-        destinatarios_aceptados=tuple(destinatarios_aceptados),
+        reenviadores=reenviadores,
+        destinatarios_aceptados=destinatarios_aceptados,
     )
 
 
@@ -884,6 +880,10 @@ def _es_direccion(texto: str) -> bool:
 def cargar_criterios(ruta: Path | None = None) -> Criterios:
     """Carga `config/criterios.yaml` y valida los pesos y las bandas."""
     archivo = ruta or (DIR_CONFIG / "criterios.yaml")
+    return _cargar_archivo(archivo, _parsear_criterios)
+
+
+def _parsear_criterios(archivo: Path) -> Criterios:
     datos = _leer_yaml(archivo)
     nombre = archivo.name
 
@@ -1230,14 +1230,12 @@ def _lista_de_textos(
 
 
 def cargar_perfil(ruta: Path | None = None) -> Perfil:
-    """Carga el bloque `puesto` de `config/criterios.yaml` para el filtro (S2).
-
-    Va aparte de `cargar_criterios` porque `clasificar` recibe las dos cosas por
-    separado: los criterios de puntuación y desplazamiento, y las reglas del
-    puesto. `seniority_no_junior` es opcional: sin ella no se descarta nada por
-    seniority.
-    """
+    """Carga el bloque `puesto` de `config/criterios.yaml` para el filtro (S2)."""
     archivo = ruta or (DIR_CONFIG / "criterios.yaml")
+    return _cargar_archivo(archivo, _parsear_perfil)
+
+
+def _parsear_perfil(archivo: Path) -> Perfil:
     datos = _leer_yaml(archivo)
     nombre = archivo.name
 
@@ -1282,14 +1280,12 @@ CLAVES_VERIFICACION_OPCIONALES = (
 
 
 def cargar_verificacion(ruta: Path | None = None) -> Verificacion:
-    """Carga el bloque `verificacion` de `config/criterios.yaml` (Fase 6b).
-
-    Va en un cargador aparte, como `cargar_perfil`, para no obligar a todo el que
-    quiera los criterios de puntuación a arrastrar los umbrales de frescura. Un
-    umbral ausente es un error y no un cero: con 0 días se reverificaría en cada
-    pasada y el gasto se dispararía sin que nadie lo hubiera decidido.
-    """
+    """Carga el bloque `verificacion` de `config/criterios.yaml` (Fase 6b)."""
     archivo = ruta or (DIR_CONFIG / "criterios.yaml")
+    return _cargar_archivo(archivo, _parsear_verificacion)
+
+
+def _parsear_verificacion(archivo: Path) -> Verificacion:
     datos = _leer_yaml(archivo)
     nombre = archivo.name
 
@@ -1299,35 +1295,20 @@ def cargar_verificacion(ruta: Path | None = None) -> Verificacion:
 
     valores: dict[str, int] = {}
     for clave in CLAVES_VERIFICACION_ENTERAS:
-        valor = bloque[clave]
-        if isinstance(valor, bool) or not isinstance(valor, int):
-            raise ErrorConfiguracion(
-                f"'verificacion.{clave}' en {nombre} tiene que ser un número "
-                f"entero de días o minutos; llegó {valor!r}"
-            )
-        if valor <= 0:
-            raise ErrorConfiguracion(
-                f"'verificacion.{clave}' en {nombre} tiene que ser mayor que cero; "
-                f"con {valor} la regla no espera nada y el gasto se dispara"
-            )
-        valores[clave] = valor
+        valores[clave] = _exigir_entero_positivo(
+            bloque[clave],
+            f"'verificacion.{clave}'",
+            nombre,
+            motivo_cero="la regla no espera nada y el gasto se dispara",
+        )
 
     for clave, defecto in CLAVES_VERIFICACION_OPCIONALES:
         if clave not in bloque:
             valores[clave] = defecto
             continue
-        valor = bloque[clave]
-        if isinstance(valor, bool) or not isinstance(valor, int):
-            raise ErrorConfiguracion(
-                f"'verificacion.{clave}' en {nombre} tiene que ser un número "
-                f"entero de días; llegó {valor!r}"
-            )
-        if valor <= 0:
-            raise ErrorConfiguracion(
-                f"'verificacion.{clave}' en {nombre} tiene que ser mayor que cero; "
-                f"llegó {valor!r}"
-            )
-        valores[clave] = valor
+        valores[clave] = _exigir_entero_positivo(
+            bloque[clave], f"'verificacion.{clave}'", nombre
+        )
 
     nota_minima = _nota_de_verificacion(bloque, nombre)
 
@@ -1366,19 +1347,12 @@ def _nota_de_verificacion(bloque: dict[str, Any], archivo: str) -> float:
 
 
 def cargar_alias_de_ubicacion(ruta: Path | None = None) -> AliasDeUbicacion:
-    """Carga `filtros.alias_de_ubicacion` de `config/criterios.yaml` (S11).
-
-    Va en un cargador aparte, como `cargar_perfil` o `cargar_verificacion`, para
-    no obligar a quien solo quiere los criterios de puntuación a arrastrar los
-    alias del ranking.
-
-    Un bloque ausente, vacío o con una entrada sin alternativas es un error y no
-    un diccionario vacío: el filtro seguiría funcionando a medias (solo con
-    coincidencias literales), que es justo el fallo silencioso que el proyecto
-    rechaza. Dos claves que normalizan igual también fallan: la segunda pisaría
-    a la primera y el resultado dependería del orden del archivo.
-    """
+    """Carga `filtros.alias_de_ubicacion` de `config/criterios.yaml` (S11)."""
     archivo = ruta or (DIR_CONFIG / "criterios.yaml")
+    return _cargar_archivo(archivo, _parsear_alias_de_ubicacion)
+
+
+def _parsear_alias_de_ubicacion(archivo: Path) -> AliasDeUbicacion:
     datos = _leer_yaml(archivo)
     nombre = archivo.name
 
@@ -1450,6 +1424,7 @@ CLAVES_PRESUPUESTO = (
     "max_paginas_leidas_por_empresa",
     "max_iteraciones_agente",
     "max_empresas_por_lote",
+    "max_intentos_por_empresa",
     "max_ofertas_por_pasada_empleador",
     "max_candidatas_por_pasada",
     "max_caracteres_contexto",
@@ -1460,6 +1435,10 @@ CLAVES_PRESUPUESTO = (
 def cargar_precios(ruta: Path | None = None) -> Precios:
     """Carga `config/precios.yaml`: precios por modelo y topes de gasto."""
     archivo = ruta or (DIR_CONFIG / "precios.yaml")
+    return _cargar_archivo(archivo, _parsear_precios)
+
+
+def _parsear_precios(archivo: Path) -> Precios:
     datos = _leer_yaml(archivo)
     nombre = archivo.name
 
@@ -1581,6 +1560,10 @@ def _lista_cv_normalizada(
 def cargar_keywords(ruta: Path | None = None) -> CatalogoKeywords:
     """Carga y valida `config/keywords.yaml`: catálogo de keywords y estado del CV."""
     archivo = ruta or (DIR_CONFIG / "keywords.yaml")
+    return _cargar_archivo(archivo, _parsear_keywords)
+
+
+def _parsear_keywords(archivo: Path) -> CatalogoKeywords:
     datos = _leer_yaml(archivo)
     nombre = archivo.name
 

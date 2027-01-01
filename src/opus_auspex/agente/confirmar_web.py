@@ -46,12 +46,16 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any
 
 from opus_auspex.agente.modelo import ClienteModelo, ErrorModelo, Uso, extraer_json
-from opus_auspex.agente.presupuesto import Consumo, Presupuesto
-from opus_auspex.config import ErrorConfiguracion, Precios, cargar_precios
-from opus_auspex.tools.cache import ahora_utc, marca
+from opus_auspex.agente.presupuesto import (
+    Consumo,
+    Presupuesto,
+    coste_llamada,
+    registrar_ejecucion_auxiliar,
+)
+from opus_auspex.config import Precios, cargar_precios
+from opus_auspex.tools.cache import ahora_utc
 
 __all__ = [
     "MAX_CARACTERES_PORTADA",
@@ -280,10 +284,7 @@ def _estimar_tokens(contexto: str) -> int:
 
 def _coste(precios: Precios, modelo: str, uso: Uso) -> float:
     """Coste de la llamada en euros, o 0 si el modelo no está tarifado."""
-    try:
-        return precios.coste_eur(modelo, uso.tokens_entrada, uso.tokens_salida)
-    except ErrorConfiguracion:
-        return 0.0
+    return coste_llamada(precios, modelo, uso.tokens_entrada, uso.tokens_salida)
 
 
 def _interpretar(
@@ -344,45 +345,19 @@ def _registrar(
     prompt_hash: str,
     empresa_id: int | None,
 ) -> None:
-    """Escribe la ejecución de la comprobación y su interacción con el modelo.
-
-    Es una ejecución **distinta** de la del investigador, con su propio consumo:
-    así el coste de cada fase se puede sumar por separado y la comprobación no se
-    come el presupuesto del investigador.
-    """
-    with conexion:
-        cursor = conexion.execute(
-            "INSERT INTO ejecuciones"
-            " (inicio, fin, tipo, empresa_id, modelo, tokens_entrada, tokens_salida,"
-            "  busquedas, paginas_leidas, coste_estimado_eur, resultado, error)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?)",
-            (
-                marca(inicio),
-                marca(fin),
-                TIPO_EJECUCION,
-                empresa_id,
-                resultado.modelo,
-                resultado.consumo.tokens_entrada,
-                resultado.consumo.tokens_salida,
-                resultado.coste_eur,
-                "ok" if resultado.ok else "error",
-                resultado.error,
-            ),
-        )
-        ejecucion_id = int(cursor.lastrowid or 0)
-        if resultado.respuesta_cruda is None:
-            return
-        conexion.execute(
-            "INSERT INTO interacciones_modelo"
-            " (ejecucion_id, rol, modelo, prompt_hash, respuesta_cruda, herramienta,"
-            "  url, http_status, creado_en)"
-            " VALUES (?, ?, ?, ?, ?, NULL, NULL, NULL, ?)",
-            (
-                ejecucion_id,
-                ROL_CONFIRMADOR,
-                resultado.modelo,
-                prompt_hash,
-                resultado.respuesta_cruda,
-                marca(fin),
-            ),
-        )
+    """Escribe la ejecución de la comprobación y su interacción con el modelo."""
+    registrar_ejecucion_auxiliar(
+        conexion,
+        tipo=TIPO_EJECUCION,
+        rol=ROL_CONFIRMADOR,
+        modelo=resultado.modelo,
+        consumo=resultado.consumo,
+        coste_eur=resultado.coste_eur,
+        ok=resultado.ok,
+        error=resultado.error,
+        respuesta_cruda=resultado.respuesta_cruda,
+        inicio=inicio,
+        fin=fin,
+        prompt_hash=prompt_hash,
+        empresa_id=empresa_id,
+    )

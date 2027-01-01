@@ -16,14 +16,14 @@ from __future__ import annotations
 import sqlite3
 import time
 from collections.abc import Callable, Sequence
-from datetime import datetime, timedelta
+from datetime import datetime
 
 import httpx
 
 from opus_auspex.agente.contexto import Pagina
 from opus_auspex.config import Politica
 from opus_auspex.tools.ats import TablonATS, detectar_ats
-from opus_auspex.tools.cache import ahora_utc, marca, vigente
+from opus_auspex.tools.cache import ahora_utc, guardar_texto_cache, leer_texto_cache
 from opus_auspex.tools.fuentes import ErrorFuente, Oferta, descubrir
 from opus_auspex.tools.limite import LimitadorPorDominio, limitador_desde_politica
 from opus_auspex.tools.texto import sin_acentos
@@ -80,40 +80,6 @@ def _url_api_tablon(tablon: TablonATS) -> str:
     if tablon.tipo == "teamtailor":
         return f"https://{tablon.token}.teamtailor.com/jobs.rss"
     return tablon.url_encontrada
-
-
-def _leer_cache(
-    conexion: sqlite3.Connection, url: str, momento: datetime, cache_dias: int
-) -> str | None:
-    fila = conexion.execute(
-        "SELECT descargado_en, texto FROM cache_paginas WHERE url = ?",
-        (url,),
-    ).fetchone()
-    if fila is None:
-        return None
-    if not vigente(str(fila["descargado_en"]), momento, timedelta(days=cache_dias)):
-        return None
-    texto = str(fila["texto"] or "").strip()
-    return texto or None
-
-
-def _guardar_cache(
-    conexion: sqlite3.Connection, url: str, texto: str, momento: datetime
-) -> None:
-    datos = texto.encode("utf-8")
-    with conexion:
-        conexion.execute(
-            "INSERT INTO cache_paginas"
-            " (url, descargado_en, http_status, content_type, texto, bytes, paginas_candidatas)"
-            " VALUES (?, ?, 200, 'text/plain; charset=utf-8', ?, ?, '[]')"
-            " ON CONFLICT(url) DO UPDATE SET"
-            "  descargado_en = excluded.descargado_en,"
-            "  http_status = excluded.http_status,"
-            "  content_type = excluded.content_type,"
-            "  texto = excluded.texto,"
-            "  bytes = excluded.bytes",
-            (url, marca(momento), texto, len(datos)),
-        )
 
 
 def formatear_resumen_ats(
@@ -233,7 +199,7 @@ def enriquecer_desde_ats(
         except UrlInvalida:
             continue
 
-        cacheado = _leer_cache(conexion, url_api, momento, politica.cache_dias)
+        cacheado = leer_texto_cache(conexion, url_api, momento, politica.cache_dias)
         if cacheado is not None:
             return Pagina(url=url_api, texto=cacheado), None
 
@@ -253,7 +219,7 @@ def enriquecer_desde_ats(
         resumen = formatear_resumen_ats(empresa, tab, ofertas)
         if not resumen:
             continue
-        _guardar_cache(conexion, url_api, resumen, momento)
+        guardar_texto_cache(conexion, url_api, resumen, momento)
         return Pagina(url=url_api, texto=resumen), None
 
     return None, None

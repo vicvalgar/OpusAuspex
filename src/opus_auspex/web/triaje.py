@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
+from opus_auspex.datos.db import firma_db
 from opus_auspex.ofertas.guardar import EMPRESA_DESCONOCIDA, deducir_fuente_de_url
 from opus_auspex.ofertas.keywords import MatchCV, match_cv_de_ofertas
 from opus_auspex.ofertas.limpieza import marcar_oferta_archivada
@@ -809,14 +810,27 @@ def contar_pendientes_recientes(
     )
 
 
+_PRESETS_CACHE: dict[tuple[object, ...], dict[str, int]] = {}
+_PRESETS_CACHE_MAX = 16
+
+
 def contar_presets(
     conexion: sqlite3.Connection,
     *,
     dias_recientes: int = 14,
     hoy_iso: str | None = None,
 ) -> dict[str, int]:
-    """Devuelve los pendientes reales para cada preset del triaje."""
-    return {
+    """Devuelve los pendientes reales para cada preset del triaje (cacheado por firma DB)."""
+    corte = _corte_reciente_iso(dias=dias_recientes, hoy_iso=hoy_iso)
+    firma = firma_db(conexion)
+    clave_cache: tuple[object, ...] | None = (
+        (firma, corte) if firma is not None else None
+    )
+    if clave_cache is not None:
+        hit = _PRESETS_CACHE.get(clave_cache)
+        if hit is not None:
+            return dict(hit)
+    res = {
         "primer_empleo": contar_pendientes(
             conexion,
             filtro_sevilla=True,
@@ -850,6 +864,11 @@ def contar_presets(
             filtro_datos=True,
         ),
     }
+    if clave_cache is not None:
+        if len(_PRESETS_CACHE) >= _PRESETS_CACHE_MAX:
+            _PRESETS_CACHE.clear()
+        _PRESETS_CACHE[clave_cache] = dict(res)
+    return res
 
 
 def contar_votadas_hoy(conexion: sqlite3.Connection, hoy_iso: str | None = None) -> int:

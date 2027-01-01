@@ -57,6 +57,7 @@ from typing import Any
 
 from ..agente.puntuacion import Evaluacion, ordenar_evaluaciones
 from ..config import AliasDeUbicacion
+from ..datos.db import firma_db
 from ..ofertas.keywords import MatchCV, match_cv_de_ofertas
 from ..ofertas.limpieza import es_oferta_reciente
 
@@ -154,18 +155,38 @@ FROM ofertas
 WHERE ciudad IS NOT NULL AND TRIM(ciudad) <> ''
 """
 
-SQL_RANKING = """
-SELECT
+_SQL_RANKING_COMUN = """
   v.*,
-  e.ficha_json AS ficha_json,
   o.publicada_por_agencia AS oferta_publicada_por_agencia,
   o.visto_primera_vez AS oferta_visto_primera_vez,
   COALESCE(o.archivada, 0) AS oferta_archivada
+"""
+
+_SQL_RANKING_JOINS = """
 FROM v_resumen AS v
 LEFT JOIN evaluaciones AS e
   ON e.id = v.evaluacion_id
 LEFT JOIN ofertas AS o
   ON o.id = v.oferta_id
+"""
+
+SQL_RANKING = f"""
+SELECT
+  {_SQL_RANKING_COMUN},
+  e.ficha_json AS ficha_json
+{_SQL_RANKING_JOINS}
+"""
+
+SQL_RANKING_LIGERO = f"""
+SELECT
+  {_SQL_RANKING_COMUN},
+  json_extract(e.ficha_json, '$.justificacion_nota') AS justificacion_json,
+  json_extract(e.ficha_json, '$.datos.modalidad.valor') AS ficha_modalidad,
+  COALESCE(
+    json_extract(e.ficha_json, '$.datos.distancia_min_coche.valor'),
+    json_extract(e.ficha_json, '$.datos.distancia_min_origen.valor')
+  ) AS ficha_distancia
+{_SQL_RANKING_JOINS}
 """
 
 
@@ -444,14 +465,28 @@ def _fila_de_resumen(
     fila: sqlite3.Row,
     ciudades: Mapping[int, tuple[str, ...]],
     matches_cv: Mapping[int, MatchCV] | None = None,
+    *,
+    incluir_ficha: bool = True,
 ) -> FilaRanking:
-    """Una fila de `SQL_RANKING` como `FilaRanking`.
-
-    La ficha se lee una sola vez por fila: de ella salen tanto los campos del
-    CSV como la justificación (S18), y volver a parsear el JSON para cada cosa
-    sería trabajo duplicado sobre la misma base entera.
-    """
-    ficha = ficha_de(fila["ficha_json"])
+    """Una fila de `SQL_RANKING` como `FilaRanking`."""
+    if incluir_ficha:
+        ficha = ficha_de(fila["ficha_json"])
+        justificacion = justificacion_de(ficha)
+    else:
+        datos_minimos: dict[str, Any] = {}
+        mod = fila["ficha_modalidad"]
+        if mod is not None:
+            datos_minimos["modalidad"] = {"valor": mod}
+        dist = fila["ficha_distancia"]
+        if dist is not None:
+            datos_minimos["distancia_min_coche"] = {"valor": dist}
+        ficha = {"datos": datos_minimos} if datos_minimos else {}
+        just_raw = fila["justificacion_json"]
+        justificacion = (
+            " ".join(just_raw.split())
+            if isinstance(just_raw, str) and just_raw.strip()
+            else None
+        )
     oferta_id = int(fila["oferta_id"]) if fila["oferta_id"] is not None else None
     match_cv = (matches_cv or {}).get(oferta_id) if oferta_id is not None else None
     return FilaRanking(
@@ -480,7 +515,7 @@ def _fila_de_resumen(
         descartada=bool(fila["descartada"]),
         motivo_descarte=fila["motivo_descarte"],
         ciudades=ciudades.get(int(fila["empresa_id"]), ()),
-        justificacion=justificacion_de(ficha),
+        justificacion=justificacion,
         ficha=ficha,
         oferta_fecha_publicacion=fila["oferta_fecha_publicacion"],
         oferta_visto_primera_vez=fila["oferta_visto_primera_vez"],
@@ -490,24 +525,44 @@ def _fila_de_resumen(
     )
 
 
-def leer_ranking(
-    conexion: sqlite3.Connection, *, margen: float | None = None
-) -> list[FilaRanking]:
-    """Lee el ranking completo de `v_resumen` y lo devuelve ya ordenado.
+_RANKING_CACHE: dict[tuple[object, ...], list[FilaRanking]] = {}
+_RANKING_CACHE_MAX = 8
 
-    Las empresas sin nota (sin evaluar, o excluidas, que guardan `nota_encaje`
-    NULL) van al final por nombre: no se pueden comparar con las que tienen
-    nota, y esconderlas haría que el ranking olvidara empresas ya apuntadas.
-    """
+
+def leer_ranking(
+    conexion: sqlite3.Connection,
+    *,
+    margen: float | None = None,
+    incluir_ficha: bool = True,
+) -> list[FilaRanking]:
+    """Lee el ranking completo de `v_resumen` y lo devuelve ya ordenado."""
+    firma = firma_db(conexion)
+    clave_cache: tuple[object, ...] | None = (
+        (firma, margen, incluir_ficha) if firma is not None else None
+    )
+    if clave_cache is not None:
+        hit = _RANKING_CACHE.get(clave_cache)
+        if hit is not None:
+            return list(hit)
+
     ciudades = _ciudades_por_empresa(conexion)
-    crudas = conexion.execute(SQL_RANKING).fetchall()
+    sql = SQL_RANKING if incluir_ficha else SQL_RANKING_LIGERO
+    crudas = conexion.execute(sql).fetchall()
     oferta_ids = [int(f["oferta_id"]) for f in crudas if f["oferta_id"] is not None]
     try:
         matches_cv = match_cv_de_ofertas(conexion, oferta_ids)
     except Exception:
         matches_cv = {}
-    filas = [_fila_de_resumen(fila, ciudades, matches_cv) for fila in crudas]
-    return ordenar(filas, margen=margen)
+    filas = [
+        _fila_de_resumen(fila, ciudades, matches_cv, incluir_ficha=incluir_ficha)
+        for fila in crudas
+    ]
+    ordenadas = ordenar(filas, margen=margen)
+    if clave_cache is not None:
+        if len(_RANKING_CACHE) >= _RANKING_CACHE_MAX:
+            _RANKING_CACHE.clear()
+        _RANKING_CACHE[clave_cache] = list(ordenadas)
+    return ordenadas
 
 
 def ordenar(filas: Sequence[FilaRanking], *, margen: float | None = None) -> list[FilaRanking]:

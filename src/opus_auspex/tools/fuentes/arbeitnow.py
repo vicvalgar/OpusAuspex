@@ -65,16 +65,20 @@ from __future__ import annotations
 import sqlite3
 import time
 from collections.abc import Callable, Sequence
-from datetime import datetime, timezone
 
 import httpx
 
 from opus_auspex.config import Politica
-from opus_auspex.tools.fuentes import Atribucion, ErrorFuente, FuenteSpec, Oferta
+from opus_auspex.tools.fuentes import Atribucion, FuenteSpec, Oferta
+from opus_auspex.tools.fuentes._comun import (
+    extraer_lista_clave,
+    fecha_iso_desde_epoch,
+    filtrar_ofertas,
+    pedir_json_fuente,
+    primer_texto,
+)
 from opus_auspex.tools.fuentes._html import texto_de_html
-from opus_auspex.tools.limite import LimitadorPorDominio, limitador_desde_politica
-from opus_auspex.tools.texto import sin_acentos
-from opus_auspex.tools.urls import dominio, dominio_permitido
+from opus_auspex.tools.limite import LimitadorPorDominio
 
 ID = "arbeitnow"
 URL_OFERTAS = "https://www.arbeitnow.com/api/job-board-api"
@@ -111,176 +115,50 @@ def run(
     JSON no necesita caché de página: aquí se ignora.
     """
     del conexion
-
-    if not dominio_permitido(
+    cuerpo = pedir_json_fuente(
+        ID,
         URL_OFERTAS,
-        permitidos=politica.dominios_permitidos,
-        prohibidos=politica.dominios_prohibidos,
-    ):
-        raise ErrorFuente(
-            f"La fuente {ID!r} no puede consultar {URL_OFERTAS}: su dominio no "
-            "está en la allowlist de config/fuentes.yaml"
-        )
-
-    cliente_propio = cliente is None
-    cliente_http = cliente or httpx.Client(
-        timeout=politica.timeout_seg,
-        headers={"User-Agent": politica.user_agent},
-        follow_redirects=True,
+        politica=politica,
+        cliente=cliente,
+        limitador=limitador,
+        esperar=esperar,
     )
-    limitador = limitador or limitador_desde_politica(politica, esperar=esperar)
-
-    try:
-        limitador.esperar_turno(dominio(URL_OFERTAS))
-        try:
-            respuesta = cliente_http.get(URL_OFERTAS)
-        except httpx.HTTPError as exc:
-            raise ErrorFuente(
-                f"La fuente {ID!r} no respondió al pedir {URL_OFERTAS}: "
-                f"{exc.__class__.__name__}: {exc}"
-            ) from exc
-
-        if respuesta.status_code != 200:
-            raise ErrorFuente(
-                f"La fuente {ID!r} respondió HTTP {respuesta.status_code} en "
-                f"{URL_OFERTAS}; se esperaba 200"
-            )
-
-        try:
-            cuerpo = respuesta.json()
-        except ValueError as exc:
-            raise ErrorFuente(
-                f"La fuente {ID!r} devolvió un JSON ilegible en {URL_OFERTAS}: {exc}"
-            ) from exc
-
-        ofertas = [
-            normalizada
-            for bruta in _lista_de_ofertas(cuerpo)
-            if (normalizada := _normalizar(bruta)) is not None
-        ]
-        return _filtrar(ofertas, palabras, ubicacion)
-    finally:
-        if cliente_propio:
-            cliente_http.close()
-
-
-def _lista_de_ofertas(cuerpo: object) -> list[dict]:
-    """Saca la lista de ofertas de la clave `data`, o dice que la forma no encaja."""
-    if isinstance(cuerpo, dict):
-        valor = cuerpo.get(CLAVE_LISTA)
-        if isinstance(valor, list):
-            return [elemento for elemento in valor if isinstance(elemento, dict)]
-
-    raise ErrorFuente(
-        f"La fuente {ID!r} devolvió una respuesta con forma inesperada: se "
-        f"esperaba un objeto con la clave {CLAVE_LISTA!r} y una lista de ofertas"
-    )
+    ofertas = [
+        normalizada
+        for bruta in extraer_lista_clave(ID, cuerpo, CLAVE_LISTA)
+        if (normalizada := _normalizar(bruta)) is not None
+    ]
+    return filtrar_ofertas(ofertas, palabras, ubicacion)
 
 
 def _normalizar(bruta: dict) -> Oferta | None:
-    """Convierte una oferta cruda en la forma normalizada, o `None` si no sirve.
-
-    Sin `url` o sin `titulo` la oferta se descarta: son los dos datos sin los
-    que no se puede ni abrir ni identificar la oferta, y no se rellenan con
-    suposiciones.
-    """
-    titulo = _texto(bruta, *CAMPOS["titulo"])
-    url = _texto(bruta, *CAMPOS["url"])
+    """Convierte una oferta cruda en la forma normalizada, o `None` si no sirve."""
+    titulo = primer_texto(bruta, *CAMPOS["titulo"])
+    url = primer_texto(bruta, *CAMPOS["url"])
     if not titulo or not url:
         return None
 
     return {
         "titulo": titulo,
-        "empresa": _texto(bruta, *CAMPOS["empresa"]),
-        "ubicacion": _texto(bruta, *CAMPOS["ubicacion"]),
+        "empresa": primer_texto(bruta, *CAMPOS["empresa"]),
+        "ubicacion": primer_texto(bruta, *CAMPOS["ubicacion"]),
         "modalidad": _modalidad(bruta),
         "url": url,
-        "fecha_publicacion": _fecha(bruta),
-        "descripcion": texto_de_html(_texto(bruta, *CAMPOS["descripcion"])),
+        "fecha_publicacion": fecha_iso_desde_epoch(bruta.get("created_at")),
+        "descripcion": texto_de_html(primer_texto(bruta, *CAMPOS["descripcion"])),
         "salario_texto": "",
         "fuente": ID,
     }
 
 
 def _modalidad(bruta: dict) -> str:
-    """Modalidad canónica de `ofertas.modalidad` según el campo `remote`.
-
-    `True` es remoto y `False` es presencial; si el campo no viene, la cadena va
-    vacía porque no se sabe. No se pone `Remoto` por defecto: este tablón es
-    europeo y generalista, y en la comprobación del 2026-11-06 solo 17 de sus
-    300 ofertas eran remotas.
-    """
+    """Modalidad canónica de `ofertas.modalidad` según el campo `remote`."""
     valor = bruta.get("remote")
     if valor is True:
         return "Remoto"
     if valor is False:
         return "Presencial"
     return ""
-
-
-def _fecha(bruta: dict) -> str:
-    """Fecha de publicación: `created_at` viene en segundos y se pasa a ISO."""
-    valor = bruta.get("created_at")
-    if isinstance(valor, str) and valor.strip():
-        return valor.strip()
-    if isinstance(valor, bool) or not isinstance(valor, (int, float)):
-        return ""
-    try:
-        return datetime.fromtimestamp(float(valor), tz=timezone.utc).date().isoformat()
-    except (OverflowError, OSError, ValueError):
-        return ""
-
-
-def _texto(bruto: dict, *claves: str) -> str:
-    """Devuelve el primer valor no vacío de `claves`, ya convertido a texto."""
-    for clave in claves:
-        texto = _a_texto(bruto.get(clave))
-        if texto:
-            return texto
-    return ""
-
-
-def _a_texto(valor: object) -> str:
-    """Convierte un valor de la API en texto plano, sin inventar nada."""
-    if valor is None or isinstance(valor, bool):
-        return ""
-    if isinstance(valor, str):
-        return " ".join(valor.split())
-    if isinstance(valor, (int, float)):
-        return str(valor)
-    if isinstance(valor, list):
-        return ", ".join(texto for texto in (_a_texto(v) for v in valor) if texto)
-    return ""
-
-
-def _filtrar(
-    ofertas: list[Oferta], palabras: Sequence[str], ubicacion: str | None
-) -> list[Oferta]:
-    """Aplica los filtros de búsqueda en código, sin distinguir tildes.
-
-    `palabras` casa por **cualquiera** de los términos y no por todos. El motivo
-    es la lista con la que busca el comando: `puesto.senales_datos` de
-    `config/criterios.yaml`, unas veinte señales pensadas para clasificar, no
-    para consultar. Exigirlas todas en un tablón en inglés o alemán no devolvería
-    nada, y estas fuentes son justo las que tienen que dar volumen. La
-    clasificación fina la hace después `opus_auspex.ofertas.filtro`, que es
-    determinista.
-    """
-    terminos = [sin_acentos(p).lower() for p in palabras if p.strip()]
-    sitio = sin_acentos(ubicacion).lower().strip() if ubicacion else None
-
-    resultado: list[Oferta] = []
-    for oferta in ofertas:
-        if sitio and sitio not in sin_acentos(oferta["ubicacion"]).lower():
-            continue
-        if terminos:
-            buscable = sin_acentos(
-                " ".join((oferta["titulo"], oferta["descripcion"], oferta["empresa"]))
-            ).lower()
-            if not any(termino in buscable for termino in terminos):
-                continue
-        resultado.append(oferta)
-    return resultado
 
 
 SPEC = FuenteSpec(

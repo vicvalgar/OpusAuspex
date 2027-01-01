@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import sqlite3
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
@@ -30,8 +31,8 @@ from ..agente.puntuacion import calcular_evaluacion
 from ..agente.segundo_pase import aplicar_a_ficha, segundo_pase
 from ..agente.verificador import verificar_ficha
 from ..datos import db
-from ..empresas import tanda as tanda_mod
 from ..entorno import leer_env
+from ..tools.http import crear_cliente_http
 from ..tools.limite import limitador_desde_politica
 from ..tools.urls import dominio_empresa
 
@@ -55,8 +56,14 @@ class EstadoMotorLocal:
     detalle: str
 
 
+_CACHE_MOTOR_TTL_SEG = 15.0
+_CACHE_MOTOR_LOCK = threading.Lock()
+_CACHE_MOTOR: tuple[tuple[str, str, int], float, EstadoMotorLocal] | None = None
+
+
 def estado_motor_local(*, timeout_seg: float = 0.6) -> EstadoMotorLocal:
     """Comprueba de forma rápida y no bloqueante si el motor local responde."""
+    global _CACHE_MOTOR
     env = leer_env()
     base_url = (env.get("LLM_BASE_URL") or "").strip().rstrip("/")
     modelo = (env.get("LLM_MODEL_EXTRACCION") or "").strip() or "sin configurar"
@@ -67,29 +74,39 @@ def estado_motor_local(*, timeout_seg: float = 0.6) -> EstadoMotorLocal:
             modelo=modelo,
             detalle="Configura LLM_BASE_URL en .env",
         )
+    clave = (base_url, modelo, id(httpx.get))
+    ahora = time.monotonic()
+    with _CACHE_MOTOR_LOCK:
+        if _CACHE_MOTOR is not None and _CACHE_MOTOR[0] == clave and ahora - _CACHE_MOTOR[1] < _CACHE_MOTOR_TTL_SEG:
+            return _CACHE_MOTOR[2]
+
     sonda = f"{base_url}/models"
     try:
         r = httpx.get(sonda, timeout=timeout_seg)
         if r.status_code < 500:
-            return EstadoMotorLocal(
+            res = EstadoMotorLocal(
                 activo=True,
                 base_url=base_url,
                 modelo=modelo,
                 detalle="Motor listo (0 €)",
             )
-        return EstadoMotorLocal(
-            activo=False,
-            base_url=base_url,
-            modelo=modelo,
-            detalle=f"HTTP {r.status_code}",
-        )
+        else:
+            res = EstadoMotorLocal(
+                activo=False,
+                base_url=base_url,
+                modelo=modelo,
+                detalle=f"HTTP {r.status_code}",
+            )
     except Exception:
-        return EstadoMotorLocal(
+        res = EstadoMotorLocal(
             activo=False,
             base_url=base_url,
             modelo=modelo,
             detalle="Apagado",
         )
+    with _CACHE_MOTOR_LOCK:
+        _CACHE_MOTOR = (clave, time.monotonic(), res)
+    return res
 
 
 @dataclass
@@ -227,7 +244,7 @@ class GestorOperaciones:
         fallos = 0
 
         limitador = limitador_desde_politica(politica)
-        sesion_http = httpx.Client(
+        sesion_http = crear_cliente_http(
             timeout=politica.timeout_seg,
             headers={"User-Agent": politica.user_agent},
             follow_redirects=True,

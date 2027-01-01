@@ -71,9 +71,8 @@ from opus_auspex.tools.fuentes import (
     FuenteSpec,
     Oferta,
 )
-from opus_auspex.tools.limite import LimitadorPorDominio, limitador_desde_politica
-from opus_auspex.tools.texto import sin_acentos
-from opus_auspex.tools.urls import dominio, dominio_permitido
+from opus_auspex.tools.fuentes._comun import filtrar_ofertas, pedir_json_fuente
+from opus_auspex.tools.limite import LimitadorPorDominio
 
 ID = "manfred"
 URL_OFERTAS = "https://www.getmanfred.com/api/v2/public/offers"
@@ -130,57 +129,21 @@ def run(
     JSON no necesita caché de página: aquí se ignora.
     """
     del conexion
-
-    if not dominio_permitido(
+    cuerpo = pedir_json_fuente(
+        ID,
         URL_OFERTAS,
-        permitidos=politica.dominios_permitidos,
-        prohibidos=politica.dominios_prohibidos,
-    ):
-        raise ErrorFuente(
-            f"La fuente {ID!r} no puede consultar {URL_OFERTAS}: su dominio no "
-            "está en la allowlist de config/fuentes.yaml"
-        )
-
-    cliente_propio = cliente is None
-    cliente_http = cliente or httpx.Client(
-        timeout=politica.timeout_seg,
-        headers={"User-Agent": politica.user_agent},
-        follow_redirects=True,
+        politica=politica,
+        params=PARAMETROS,
+        cliente=cliente,
+        limitador=limitador,
+        esperar=esperar,
     )
-    limitador = limitador or limitador_desde_politica(politica, esperar=esperar)
-
-    try:
-        limitador.esperar_turno(dominio(URL_OFERTAS))
-        try:
-            respuesta = cliente_http.get(URL_OFERTAS, params=PARAMETROS)
-        except httpx.HTTPError as exc:
-            raise ErrorFuente(
-                f"La fuente {ID!r} no respondió al pedir {URL_OFERTAS}: "
-                f"{exc.__class__.__name__}: {exc}"
-            ) from exc
-
-        if respuesta.status_code != 200:
-            raise ErrorFuente(
-                f"La fuente {ID!r} respondió HTTP {respuesta.status_code} en "
-                f"{URL_OFERTAS}; se esperaba 200"
-            )
-
-        try:
-            cuerpo = respuesta.json()
-        except ValueError as exc:
-            raise ErrorFuente(
-                f"La fuente {ID!r} devolvió un JSON ilegible en {URL_OFERTAS}: {exc}"
-            ) from exc
-
-        ofertas = [
-            normalizada
-            for bruta in _lista_de_ofertas(cuerpo)
-            if (normalizada := _normalizar(bruta)) is not None
-        ]
-        return _filtrar(ofertas, palabras, ubicacion)
-    finally:
-        if cliente_propio:
-            cliente_http.close()
+    ofertas = [
+        normalizada
+        for bruta in _lista_de_ofertas(cuerpo)
+        if (normalizada := _normalizar(bruta)) is not None
+    ]
+    return filtrar_ofertas(ofertas, palabras, ubicacion, exigir_todas=True)
 
 
 def _lista_de_ofertas(cuerpo: object) -> list[dict]:
@@ -375,29 +338,6 @@ def _a_texto(valor: object) -> str:
             texto for texto in (_a_texto(elemento) for elemento in valor) if texto
         )
     return ""
-
-
-def _filtrar(
-    ofertas: list[Oferta], palabras: Sequence[str], ubicacion: str | None
-) -> list[Oferta]:
-    """Aplica los filtros de búsqueda en código, sin distinguir tildes."""
-    terminos = [sin_acentos(p).lower() for p in palabras if p.strip()]
-    sitio = sin_acentos(ubicacion).lower().strip() if ubicacion else None
-
-    resultado: list[Oferta] = []
-    for oferta in ofertas:
-        if sitio and sitio not in sin_acentos(oferta["ubicacion"]).lower():
-            continue
-        if terminos:
-            buscable = sin_acentos(
-                " ".join(
-                    (oferta["titulo"], oferta["descripcion"], oferta["empresa"])
-                )
-            ).lower()
-            if not all(termino in buscable for termino in terminos):
-                continue
-        resultado.append(oferta)
-    return resultado
 
 
 SPEC = FuenteSpec(

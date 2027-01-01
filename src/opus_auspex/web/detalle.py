@@ -88,13 +88,18 @@ FROM empresas
 WHERE id IN ({marcas})
 """
 
-# El orden es el de `v_resumen`: la última evaluación es la primera que sale.
+# El orden es el de `v_resumen`: solo se recupera la última evaluación de cada empresa.
 SQL_EVALUACIONES = """
 SELECT id, empresa_id, fecha_consulta, version_criterios, ficha_json, excluida,
        nota_encaje, cobertura, confianza_global, banda
-FROM evaluaciones
-WHERE empresa_id IN ({marcas})
-ORDER BY fecha_consulta DESC, id DESC
+FROM (
+  SELECT id, empresa_id, fecha_consulta, version_criterios, ficha_json, excluida,
+         nota_encaje, cobertura, confianza_global, banda,
+         ROW_NUMBER() OVER (PARTITION BY empresa_id ORDER BY fecha_consulta DESC, id DESC) AS rn
+  FROM evaluaciones
+  WHERE empresa_id IN ({marcas})
+)
+WHERE rn = 1
 """
 
 SQL_SUBNOTAS = """

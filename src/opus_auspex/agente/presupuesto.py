@@ -26,10 +26,13 @@ entrada y salida, búsquedas, páginas leídas e iteraciones.
 from __future__ import annotations
 
 import dataclasses
+import sqlite3
 from dataclasses import dataclass
+from datetime import datetime
 
+from opus_auspex.config import ErrorConfiguracion, Precios, cargar_precios
 from opus_auspex.config import Presupuesto as TopesPresupuesto
-from opus_auspex.config import Precios, cargar_precios
+from opus_auspex.tools.cache import marca
 
 __all__ = [
     "RECURSO_BUSQUEDAS",
@@ -264,3 +267,68 @@ class Presupuesto:
             f" · páginas {consumo.paginas_leidas}/{topes.max_paginas_leidas_por_empresa}"
             f" · iteraciones {consumo.iteraciones}/{topes.max_iteraciones_agente}"
         )
+
+
+def coste_llamada(
+    precios: Precios, modelo: str, tokens_entrada: int, tokens_salida: int
+) -> float:
+    """Coste en euros de una llamada auxiliar, o 0 si el modelo no está tarifado."""
+    try:
+        return precios.coste_eur(modelo, tokens_entrada, tokens_salida)
+    except ErrorConfiguracion:
+        return 0.0
+
+
+def registrar_ejecucion_auxiliar(
+    conexion: sqlite3.Connection,
+    *,
+    tipo: str,
+    rol: str,
+    modelo: str,
+    consumo: Consumo,
+    coste_eur: float,
+    ok: bool,
+    error: str | None,
+    respuesta_cruda: str | None,
+    inicio: datetime,
+    fin: datetime,
+    prompt_hash: str,
+    empresa_id: int | None,
+) -> int:
+    """Registra una ejecución auxiliar (`verificacion`, `confirmar_web`, etc.) y su interacción."""
+    with conexion:
+        cursor = conexion.execute(
+            "INSERT INTO ejecuciones"
+            " (inicio, fin, tipo, empresa_id, modelo, tokens_entrada, tokens_salida,"
+            "  busquedas, paginas_leidas, coste_estimado_eur, resultado, error)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?)",
+            (
+                marca(inicio),
+                marca(fin),
+                tipo,
+                empresa_id,
+                modelo,
+                consumo.tokens_entrada,
+                consumo.tokens_salida,
+                coste_eur,
+                "ok" if ok else "error",
+                error,
+            ),
+        )
+        ejecucion_id = int(cursor.lastrowid or 0)
+        if respuesta_cruda is not None:
+            conexion.execute(
+                "INSERT INTO interacciones_modelo"
+                " (ejecucion_id, rol, modelo, prompt_hash, respuesta_cruda, herramienta,"
+                "  url, http_status, creado_en)"
+                " VALUES (?, ?, ?, ?, ?, NULL, NULL, NULL, ?)",
+                (
+                    ejecucion_id,
+                    rol,
+                    modelo,
+                    prompt_hash,
+                    respuesta_cruda,
+                    marca(fin),
+                ),
+            )
+    return ejecucion_id

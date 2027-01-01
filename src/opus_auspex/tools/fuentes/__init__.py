@@ -153,13 +153,20 @@ def registrar(registro: dict[str, FuenteSpec], spec: FuenteSpec) -> None:
     registro[spec.id] = spec
 
 
+_REGISTRO_POR_DEFECTO: dict[str, FuenteSpec] | None = None
+
+
 def descubrir(modulos: Iterable[object] | None = None) -> dict[str, FuenteSpec]:
     """Descubre las fuentes del paquete y devuelve el registro indexado por id.
 
-    Sin argumentos recorre el paquete con `pkgutil`. `modulos` existe para las
-    pruebas: permite pasar módulos falsos (cualquier objeto con un atributo
-    `SPEC`) sin crear archivos de verdad.
+    Sin argumentos recorre el paquete con `pkgutil` (cacheado tras la primera
+    carga). `modulos` existe para las pruebas: permite pasar módulos falsos
+    (cualquier objeto con un atributo `SPEC`) sin crear archivos de verdad.
     """
+    global _REGISTRO_POR_DEFECTO
+    if modulos is None and _REGISTRO_POR_DEFECTO is not None:
+        return dict(_REGISTRO_POR_DEFECTO)
+
     registro: dict[str, FuenteSpec] = {}
     candidatos = _modulos_del_paquete() if modulos is None else modulos
 
@@ -172,6 +179,9 @@ def descubrir(modulos: Iterable[object] | None = None) -> dict[str, FuenteSpec]:
                 "todo archivo del paquete (sin guion bajo) es un adaptador"
             )
         registrar(registro, spec)
+
+    if modulos is None:
+        _REGISTRO_POR_DEFECTO = dict(registro)
 
     return registro
 

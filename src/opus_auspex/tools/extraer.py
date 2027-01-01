@@ -56,7 +56,7 @@ from html.parser import HTMLParser
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 
-import trafilatura
+_RE_ESQUEMA_URL = re.compile(r"^[a-z][a-z0-9+.\-]*:", re.IGNORECASE)
 
 __all__ = ["CLAVES_TECNICAS", "MINIMO_CARACTERES", "extraer_texto"]
 
@@ -321,6 +321,8 @@ def _rastrear(html: str) -> _Rastreador:
 def _con_trafilatura(html: str) -> str:
     """Texto principal según `trafilatura`, o `""` si no devuelve nada."""
     try:
+        import trafilatura
+
         texto = trafilatura.extract(html)
     except Exception:  # noqa: BLE001 - trafilatura puede fallar con HTML raro
         return ""
@@ -674,7 +676,7 @@ def _es_url(valor: str, url: str) -> bool:
     para distinguir un enlace de una palabra: `/es/contacto` es un enlace,
     "Sevilla" no.
     """
-    if re.match(r"^[a-z][a-z0-9+.\-]*:", valor, re.IGNORECASE):
+    if _RE_ESQUEMA_URL.match(valor):
         return True
     if not valor.startswith(("/", "./", "../")):
         return False

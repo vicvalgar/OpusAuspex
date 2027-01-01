@@ -38,11 +38,26 @@ import json
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
 import httpx
+
+from opus_auspex.tools.http import crear_cliente_http
+
+
+@lru_cache(maxsize=8)
+def _leer_prompt_cacheado(ruta_str: str, mtime_ns: int, tamano: int) -> str:
+    del mtime_ns, tamano
+    return Path(ruta_str).read_text(encoding="utf-8")
+
+
+def _cargar_prompt_por_defecto() -> str:
+    resuelto = RUTA_PROMPT.resolve()
+    st = resuelto.stat()
+    return _leer_prompt_cacheado(str(resuelto), st.st_mtime_ns, st.st_size)
 
 from opus_auspex.agente import validador
 from opus_auspex.entorno import leer_env
@@ -259,11 +274,13 @@ class ClienteModelo:
         self.prompt_sistema = (
             prompt_sistema
             if prompt_sistema is not None
-            else RUTA_PROMPT.read_text(encoding="utf-8")
+            else _cargar_prompt_por_defecto()
         )
+        self._esquema_personalizado = esquema is not None
         self.esquema = esquema if esquema is not None else validador.cargar_esquema()
         self.inyectar_esquema = inyectar_esquema
         self._cliente = cliente
+        self._cliente_propio: httpx.Client | None = None
         self.timeout_seg = timeout_seg
         self.response_format = (response_format or "").strip() or None
         self.temperature = temperature
@@ -426,6 +443,33 @@ class ClienteModelo:
             )
         return Respuesta(datos=datos, cruda=reparado.contenido, uso=uso, reintentos=1)
 
+    def close(self) -> None:
+        """Cierra el pool HTTP interno si lo creó este cliente."""
+        if self._cliente_propio is not None:
+            self._cliente_propio.close()
+            self._cliente_propio = None
+
+    def __enter__(self) -> "ClienteModelo":
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
+
+    def __del__(self) -> None:
+        cliente = getattr(self, "_cliente_propio", None)
+        if cliente is not None:
+            try:
+                cliente.close()
+            except Exception:  # noqa: BLE001 - cierre en recolector de basura
+                pass
+
+    def _obtener_cliente_http(self) -> httpx.Client:
+        if self._cliente is not None:
+            return self._cliente
+        if self._cliente_propio is None:
+            self._cliente_propio = crear_cliente_http(timeout=self.timeout_seg)
+        return self._cliente_propio
+
     def _interpretar(
         self,
         cruda: str,
@@ -439,7 +483,7 @@ class ClienteModelo:
         return datos, validador.validar_ficha(
             datos,
             textos_por_url=textos_por_url,
-            esquema=self.esquema,
+            esquema=self.esquema if self._esquema_personalizado else None,
             comprobar_coherencia_subnotas=True,
         )
 
@@ -469,45 +513,40 @@ class ClienteModelo:
             # el function calling.
             cuerpo["response_format"] = {"type": self.response_format}
 
-        propio = self._cliente is None
-        cliente_http = self._cliente or httpx.Client(timeout=self.timeout_seg)
+        cliente_http = self._obtener_cliente_http()
         cabeceras = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
         respuesta: httpx.Response | None = None
-        try:
-            for intento in range(self.max_reintentos_http + 1):
-                try:
-                    respuesta = cliente_http.post(
-                        self.url_completions,
-                        json=cuerpo,
-                        headers=cabeceras,
-                    )
-                except (httpx.TimeoutException, httpx.ConnectError) as exc:
-                    if intento >= self.max_reintentos_http:
-                        raise ErrorModelo(
-                            f"No se pudo llamar a {self.url_completions}: {exc}"
-                        ) from exc
-                    self._esperar(self.backoff_base_seg * (2**intento))
-                    continue
-                except httpx.HTTPError as exc:
+        for intento in range(self.max_reintentos_http + 1):
+            try:
+                respuesta = cliente_http.post(
+                    self.url_completions,
+                    json=cuerpo,
+                    headers=cabeceras,
+                )
+            except (httpx.TimeoutException, httpx.ConnectError) as exc:
+                if intento >= self.max_reintentos_http:
                     raise ErrorModelo(
                         f"No se pudo llamar a {self.url_completions}: {exc}"
                     ) from exc
+                self._esperar(self.backoff_base_seg * (2**intento))
+                continue
+            except httpx.HTTPError as exc:
+                raise ErrorModelo(
+                    f"No se pudo llamar a {self.url_completions}: {exc}"
+                ) from exc
 
-                if (
-                    respuesta.status_code in ESTADOS_REINTENTABLES
-                    and intento < self.max_reintentos_http
-                ):
-                    espera = _espera_reintento(
-                        respuesta.headers.get("retry-after"),
-                        base=self.backoff_base_seg,
-                        intento=intento,
-                    )
-                    self._esperar(espera)
-                    continue
-                break
-        finally:
-            if propio:
-                cliente_http.close()
+            if (
+                respuesta.status_code in ESTADOS_REINTENTABLES
+                and intento < self.max_reintentos_http
+            ):
+                espera = _espera_reintento(
+                    respuesta.headers.get("retry-after"),
+                    base=self.backoff_base_seg,
+                    intento=intento,
+                )
+                self._esperar(espera)
+                continue
+            break
 
         assert respuesta is not None
 

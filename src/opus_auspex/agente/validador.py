@@ -24,12 +24,13 @@ para el reintento de reparación y `guardar_ficha` la usa para rechazar.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from functools import lru_cache
-from jsonschema import Draft202012Validator, FormatChecker
+_RE_NO_ALNUM_VAL = re.compile(r"[^\w\s]|_")
 
 __all__ = [
     "RUTA_ESQUEMA",
@@ -62,7 +63,9 @@ def _cargar_esquema_cacheado(
 @lru_cache(maxsize=8)
 def _compilar_validador_cacheado(
     ruta_str: str, mtime_ns: int, tamano: int
-) -> Draft202012Validator:
+) -> Any:
+    from jsonschema import Draft202012Validator, FormatChecker
+
     esquema = _cargar_esquema_cacheado(ruta_str, mtime_ns, tamano)
     return Draft202012Validator(esquema, format_checker=FormatChecker())
 
@@ -76,11 +79,7 @@ def cargar_esquema(ruta: Path | None = None) -> dict[str, Any]:
 
 def normalizar(texto: str) -> str:
     """Deja el texto comparable: minúsculas, sin puntuación y con un espacio."""
-    sin_puntuacion = "".join(
-        caracter if (caracter.isalnum() or caracter.isspace()) else " "
-        for caracter in texto.lower()
-    )
-    return " ".join(sin_puntuacion.split())
+    return " ".join(_RE_NO_ALNUM_VAL.sub(" ", texto.lower()).split())
 
 
 def _recorte(cita: str) -> str:
@@ -113,6 +112,7 @@ def _errores_de_cita(
     datos = ficha.get("datos")
     if not isinstance(datos, dict):
         return errores
+    _textos_norm_cache: dict[str, str] = {}
 
     for campo, dato in datos.items():
         if not isinstance(dato, dict):
@@ -139,6 +139,9 @@ def _errores_de_cita(
         if textos_por_url is None:
             continue
 
+        # Memoiza la normalización de cada página descargada (suele citarse
+        # en 5-10 campos distintos dentro de la misma ficha).
+        textos_norm = _textos_norm_cache
         for indice, fuente in enumerate(fuentes):
             if not isinstance(fuente, dict):
                 continue
@@ -156,7 +159,11 @@ def _errores_de_cita(
                     "la cita no se puede comprobar"
                 )
                 continue
-            if normalizar(cita) not in normalizar(texto):
+            norm_pag = textos_norm.get(url)
+            if norm_pag is None:
+                norm_pag = normalizar(texto)
+                textos_norm[url] = norm_pag
+            if normalizar(cita) not in norm_pag:
                 errores.append(
                     f"datos.{campo}.fuentes[{indice}]: la cita no aparece en el texto "
                     f"descargado de {url}: {_recorte(cita)}"
@@ -209,6 +216,8 @@ def validar_ficha(
         ]
 
     if esquema is not None:
+        from jsonschema import Draft202012Validator, FormatChecker
+
         validador = Draft202012Validator(
             esquema,
             format_checker=FormatChecker(),

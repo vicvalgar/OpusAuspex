@@ -43,6 +43,7 @@ from opus_auspex.tools.cache import ahora_utc
 from opus_auspex.tools.enriquecer_ats import enriquecer_desde_ats
 from opus_auspex.tools.enriquecer_sec import enriquecer_desde_sec
 from opus_auspex.tools.enriquecer_wikidata import enriquecer_desde_wikidata
+from opus_auspex.tools.http import crear_cliente_http
 from opus_auspex.tools.leer_url import (
     DescargaFallida,
     Lectura,
@@ -481,7 +482,7 @@ def _candidatas_desde_sitemap(
             return []
         limitador.esperar_turno(dominio_empresa(url_sm))
         propio = cliente is None
-        sesion = cliente or httpx.Client(
+        sesion = cliente or crear_cliente_http(
             timeout=min(politica.timeout_seg, 10),
             headers={"User-Agent": politica.user_agent},
             follow_redirects=True,

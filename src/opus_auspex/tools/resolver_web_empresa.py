@@ -67,6 +67,7 @@ import httpx
 from opus_auspex.config import Politica
 from opus_auspex.tools import robots
 from opus_auspex.tools.cache import ahora_utc, marca, vigente
+from opus_auspex.tools.http import crear_cliente_http
 from opus_auspex.tools.limite import LimitadorPorDominio, limitador_desde_politica
 from opus_auspex.tools.texto import palabras, sin_acentos
 from opus_auspex.tools.urls import UrlInvalida, dominio, dominio_permitido
@@ -222,6 +223,66 @@ class ErrorBusqueda(Exception):
     """La búsqueda no se pudo completar: robots, red o estado HTTP inesperado."""
 
 
+def _consultar_ddg(
+    url: str,
+    etiqueta: str,
+    *,
+    politica: Politica,
+    conexion: sqlite3.Connection,
+    cliente: httpx.Client | None,
+    limitador: LimitadorPorDominio | None,
+    esperar: Callable[[float], None],
+    ahora: Callable[[], datetime] | None,
+) -> list[tuple[str, str]]:
+    """Consulta DuckDuckGo HTML con robots, rate-limit y pausa anti-bloqueo."""
+    cliente_propio = cliente is None
+    cliente_http = cliente or crear_cliente_http(
+        timeout=politica.timeout_seg,
+        headers={"User-Agent": politica.user_agent},
+        follow_redirects=True,
+    )
+    limitador = limitador or limitador_desde_politica(politica, esperar=esperar)
+    host = dominio(url)
+
+    try:
+        limitador.esperar_turno(host)
+        decision = robots.decidir(
+            conexion, url, politica=politica, cliente=cliente_http, ahora=ahora
+        )
+        if not decision.permitido:
+            raise ErrorBusqueda(
+                f"robots.txt de {host} no permite la búsqueda: {decision.motivo}"
+            )
+
+        _esperar_turno_ddg(esperar)
+        limitador.esperar_turno(host)
+        try:
+            respuesta = cliente_http.get(url)
+        except httpx.HTTPError as exc:
+            raise ErrorBusqueda(
+                f"No se pudo consultar {host}: {exc.__class__.__name__}: {exc}"
+            ) from exc
+
+        if respuesta.status_code != 200:
+            _marcar_pausa_ddg(respuesta.status_code, esperar)
+            raise ErrorBusqueda(
+                f"{host} respondió HTTP {respuesta.status_code} a la búsqueda de "
+                f"{etiqueta!r}; no se cachea nada"
+            )
+
+        enlaces = _enlaces(respuesta.text)
+        if not enlaces:
+            raise ErrorBusqueda(
+                f"{host} respondió HTTP 200 sin un solo resultado para "
+                f"{etiqueta!r}: parece una página de bloqueo del buscador, no "
+                "una búsqueda sin resultados. No se cachea nada"
+            )
+        return enlaces
+    finally:
+        if cliente_propio:
+            cliente_http.close()
+
+
 def resolver_web_empresa(
     nombre: str,
     *,
@@ -249,60 +310,19 @@ def resolver_web_empresa(
     if cacheado is not _SIN_CACHE:
         return cacheado
 
-    cliente_propio = cliente is None
-    cliente_http = cliente or httpx.Client(
-        timeout=politica.timeout_seg,
-        headers={"User-Agent": politica.user_agent},
-        follow_redirects=True,
+    enlaces = _consultar_ddg(
+        url,
+        consulta,
+        politica=politica,
+        conexion=conexion,
+        cliente=cliente,
+        limitador=limitador,
+        esperar=esperar,
+        ahora=ahora,
     )
-    limitador = limitador or limitador_desde_politica(politica, esperar=esperar)
-    host = dominio(url)
-
-    try:
-        # robots.txt primero, con la caché propia de `robots.decidir`.
-        limitador.esperar_turno(host)
-        decision = robots.decidir(
-            conexion, url, politica=politica, cliente=cliente_http, ahora=ahora
-        )
-        if not decision.permitido:
-            raise ErrorBusqueda(
-                f"robots.txt de {host} no permite la búsqueda: {decision.motivo}"
-            )
-
-        _esperar_turno_ddg(esperar)
-        limitador.esperar_turno(host)
-        try:
-            respuesta = cliente_http.get(url)
-        except httpx.HTTPError as exc:
-            raise ErrorBusqueda(
-                f"No se pudo consultar {host}: {exc.__class__.__name__}: {exc}"
-            ) from exc
-
-        if respuesta.status_code != 200:
-            _marcar_pausa_ddg(respuesta.status_code, esperar)
-            raise ErrorBusqueda(
-                f"{host} respondió HTTP {respuesta.status_code} a la búsqueda de "
-                f"{consulta!r}; no se cachea nada"
-            )
-
-        # HTTP 200 no significa que la búsqueda haya funcionado: cuando el
-        # buscador bloquea por tasa devuelve 200 con una página sin resultados.
-        # Eso no es «esta empresa no tiene web», es «no se pudo preguntar», y
-        # cachearlo dejaba a la empresa sin web para siempre. Medido el
-        # 2026-11-10: 43 búsquedas guardadas así, con el texto vacío.
-        if not any(True for _ in _enlaces(respuesta.text)):
-            raise ErrorBusqueda(
-                f"{host} respondió HTTP 200 sin un solo resultado para "
-                f"{consulta!r}: parece una página de bloqueo del buscador, no "
-                "una búsqueda sin resultados. No se cachea nada"
-            )
-
-        encontrado = _primer_dominio(respuesta.text, consulta, politica)
-        _guardar_cache(conexion, url, encontrado, momento)
-        return encontrado
-    finally:
-        if cliente_propio:
-            cliente_http.close()
+    encontrado = _primer_dominio_de_enlaces(enlaces, consulta, politica)
+    _guardar_cache(conexion, url, encontrado, momento)
+    return encontrado
 
 
 def buscar_urls_permitidas(
@@ -334,78 +354,45 @@ def buscar_urls_permitidas(
             return []
         return [u for u in cacheado.splitlines() if u.strip()][:max_resultados]
 
-    cliente_propio = cliente is None
-    cliente_http = cliente or httpx.Client(
-        timeout=politica.timeout_seg,
-        headers={"User-Agent": politica.user_agent},
-        follow_redirects=True,
+    enlaces = _consultar_ddg(
+        url,
+        termino,
+        politica=politica,
+        conexion=conexion,
+        cliente=cliente,
+        limitador=limitador,
+        esperar=esperar,
+        ahora=ahora,
     )
-    limitador = limitador or limitador_desde_politica(politica, esperar=esperar)
-    host = dominio(url)
-
-    try:
-        limitador.esperar_turno(host)
-        decision = robots.decidir(
-            conexion, url, politica=politica, cliente=cliente_http, ahora=ahora
-        )
-        if not decision.permitido:
-            raise ErrorBusqueda(
-                f"robots.txt de {host} no permite la búsqueda: {decision.motivo}"
-            )
-
-        _esperar_turno_ddg(esperar)
-        limitador.esperar_turno(host)
+    elegidas: list[str] = []
+    vistas: set[str] = set()
+    for enlace, _titulo in enlaces:
+        destino = _desenvolver_enlace(enlace)
+        if not destino or destino in vistas:
+            continue
         try:
-            respuesta = cliente_http.get(url)
-        except httpx.HTTPError as exc:
-            raise ErrorBusqueda(
-                f"No se pudo consultar {host}: {exc.__class__.__name__}: {exc}"
-            ) from exc
+            h = dominio(destino)
+        except UrlInvalida:
+            continue
+        if _vetado(h, politica):
+            continue
+        if not dominio_permitido(
+            destino,
+            permitidos=politica.dominios_permitidos,
+            prohibidos=politica.dominios_prohibidos,
+            dominios_empresa=dominios_extra,
+        ):
+            continue
+        vistas.add(destino)
+        elegidas.append(destino)
+        if len(elegidas) >= max_resultados:
+            break
 
-        if respuesta.status_code != 200:
-            _marcar_pausa_ddg(respuesta.status_code, esperar)
-            raise ErrorBusqueda(
-                f"{host} respondió HTTP {respuesta.status_code} a {termino!r}"
-            )
-
-        enlaces = _enlaces(respuesta.text)
-        if not enlaces:
-            raise ErrorBusqueda(
-                f"{host} respondió HTTP 200 sin resultados para {termino!r}"
-            )
-
-        elegidas: list[str] = []
-        vistas: set[str] = set()
-        for enlace, _titulo in enlaces:
-            destino = _desenvolver_enlace(enlace)
-            if not destino or destino in vistas:
-                continue
-            try:
-                h = dominio(destino)
-            except UrlInvalida:
-                continue
-            if _vetado(h, politica):
-                continue
-            if not dominio_permitido(
-                destino,
-                permitidos=politica.dominios_permitidos,
-                prohibidos=politica.dominios_prohibidos,
-                dominios_empresa=dominios_extra,
-            ):
-                continue
-            vistas.add(destino)
-            elegidas.append(destino)
-            if len(elegidas) >= max_resultados:
-                break
-
-        # No cachear listas vacías: suelen deberse a bloqueos suaves o resultados
-        # filtrados temporalmente en DuckDuckGo.
-        if elegidas:
-            _guardar_cache(conexion, url, "\n".join(elegidas), momento)
-        return elegidas
-    finally:
-        if cliente_propio:
-            cliente_http.close()
+    # No cachear listas vacías: suelen deberse a bloqueos suaves o resultados
+    # filtrados temporalmente en DuckDuckGo.
+    if elegidas:
+        _guardar_cache(conexion, url, "\n".join(elegidas), momento)
+    return elegidas
 
 
 def url_busqueda(consulta: str) -> str:
@@ -448,6 +435,13 @@ def _nombre_pegado(nombre: str) -> str:
 
 
 def _primer_dominio(html: str, consulta: str, politica: Politica) -> str | None:
+    """Devuelve el dominio aceptable que mejor identifica a la empresa."""
+    return _primer_dominio_de_enlaces(_enlaces(html), consulta, politica)
+
+
+def _primer_dominio_de_enlaces(
+    enlaces: list[tuple[str, str]], consulta: str, politica: Politica
+) -> str | None:
     """Devuelve el dominio aceptable que mejor identifica a la empresa.
 
     Orden de preferencia, de mejor a peor:
@@ -464,7 +458,7 @@ def _primer_dominio(html: str, consulta: str, politica: Politica) -> str | None:
     palabras_del_nombre = set(palabras(consulta))
     primero: str | None = None
     con_titulo: str | None = None
-    for enlace, titulo in _enlaces(html):
+    for enlace, titulo in enlaces:
         destino = _desenvolver_enlace(enlace)
         if destino is None:
             continue

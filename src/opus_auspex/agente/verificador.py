@@ -48,9 +48,10 @@ from opus_auspex.tools.leer_url import (
     RobotsDeniega,
     TextoNoExtraible,
     UrlNoPermitida,
+    _cliente_por_defecto,
     leer_url,
 )
-from opus_auspex.tools.limite import LimitadorPorDominio, limitador_desde_politica
+from opus_auspex.tools.limite import limitador_desde_politica
 from opus_auspex.tools.urls import UrlInvalida, dominio_permitido
 
 __all__ = [
@@ -147,18 +148,21 @@ def verificar_ficha(
     )
 
     resultados: list[ResultadoCampo] = []
-    for nombre, dato in datos.items():
-        if not isinstance(dato, dict):
-            continue
-        if dato.get("tipo") not in TIPOS_CON_CITA_OBLIGATORIA:
-            # Un dato ya `no_verificado` no tiene nada que verificar.
-            continue
-        fallo = _comprobar_dato(nombre, dato, lector)
-        if fallo is None:
-            resultados.append(ResultadoCampo(campo=nombre, sobrevive=True))
-            continue
-        _degradar(dato)
-        resultados.append(fallo)
+    try:
+        for nombre, dato in datos.items():
+            if not isinstance(dato, dict):
+                continue
+            if dato.get("tipo") not in TIPOS_CON_CITA_OBLIGATORIA:
+                # Un dato ya `no_verificado` no tiene nada que verificar.
+                continue
+            fallo = _comprobar_dato(nombre, dato, lector)
+            if fallo is None:
+                resultados.append(ResultadoCampo(campo=nombre, sobrevive=True))
+                continue
+            _degradar(dato)
+            resultados.append(fallo)
+    finally:
+        lector.close()
 
     return InformeVerificacion(ficha=verificada, campos=tuple(resultados))
 
@@ -226,8 +230,8 @@ def _comprobar_fuente(
             ),
         )
 
-    texto, error = lector.texto(url)
-    if texto is None:
+    texto_norm, error = lector.texto_normalizado(url)
+    if texto_norm is None:
         return ResultadoCampo(
             campo=nombre,
             sobrevive=False,
@@ -246,7 +250,7 @@ def _comprobar_fuente(
             motivo=f"la fuente de {url} no tiene 'cita' que comprobar",
         )
 
-    if normalizar(cita) not in normalizar(texto):
+    if normalizar(cita) not in texto_norm:
         return ResultadoCampo(
             campo=nombre,
             sobrevive=False,
@@ -288,6 +292,20 @@ class _Lector:
         # la tanda diaria programada.
         self._limitador = limitador_desde_politica(politica, esperar=esperar)
         self._cache: dict[str, tuple[str | None, str | None]] = {}
+        self._cache_norm: dict[str, str] = {}
+        self._cliente_http: httpx.Client | None = None
+
+    def close(self) -> None:
+        if self._cliente_http is not None:
+            self._cliente_http.close()
+            self._cliente_http = None
+
+    def _cliente(self) -> httpx.Client:
+        if self._cliente_http is None:
+            self._cliente_http = _cliente_por_defecto(
+                self._politica, dominios_empresa=self._dominios_empresa
+            )
+        return self._cliente_http
 
     def dominio_ok(self, url: str) -> bool:
         """Indica si la URL se puede descargar según la política."""
@@ -307,6 +325,17 @@ class _Lector:
             self._cache[url] = self._obtener(url)
         return self._cache[url]
 
+    def texto_normalizado(self, url: str) -> tuple[str | None, str | None]:
+        """Devuelve `(normalizar(texto), None)` memoizado por URL."""
+        texto, error = self.texto(url)
+        if texto is None:
+            return None, error
+        norm = self._cache_norm.get(url)
+        if norm is None:
+            norm = normalizar(texto)
+            self._cache_norm[url] = norm
+        return norm, None
+
     def _obtener(self, url: str) -> tuple[str | None, str | None]:
         """Usa el texto ya descargado si lo hay; si no, lee la URL."""
         if url in self._textos_por_url:
@@ -317,6 +346,7 @@ class _Lector:
                 conexion=self._conexion,
                 politica=self._politica,
                 dominios_empresa=self._dominios_empresa,
+                cliente=self._cliente(),
                 limitador=self._limitador,
                 ahora=self._ahora,
             )

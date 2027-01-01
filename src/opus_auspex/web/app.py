@@ -252,8 +252,14 @@ def crear_app(
             yield abierta
         finally:
             abierta.close()
+            db.marcar_escritura()
 
-    def vista(request: Request, base: sqlite3.Connection) -> Vista:
+    def vista(
+        request: Request,
+        base: sqlite3.Connection,
+        *,
+        incluir_ficha: bool = True,
+    ) -> Vista:
         """Lee el ranking una vez y aplica los filtros de la URL.
 
         Los criterios se cargan por petición porque el margen de desempate y el
@@ -267,7 +273,11 @@ def crear_app(
         # son criterios: viven en `config/criterios.yaml` y no en el código.
         alias_de_ubicacion = config.cargar_alias_de_ubicacion(archivo_criterios)
         filtros = ranking.Filtros.desde_parametros(request.query_params)
-        todas = ranking.leer_ranking(base, margen=criterios.desempate_margen)
+        todas = ranking.leer_ranking(
+            base,
+            margen=criterios.desempate_margen,
+            incluir_ficha=incluir_ficha,
+        )
         return Vista(
             todas=todas,
             filas=ranking.filtrar(
@@ -289,7 +299,7 @@ def crear_app(
         request: Request, base: sqlite3.Connection = Depends(conexion)
     ) -> HTMLResponse:
         """Ranking de empresas: frase con los datos clave y tabla de casi toda la pantalla."""
-        datos = vista(request, base)
+        datos = vista(request, base, incluir_ficha=False)
         hoy_actual = fecha_de_hoy()
         pendientes_rec = recordatorios_mod.leer_pendientes(base, hoy=hoy_actual)
         limite_gasto = config.cargar_precios().presupuesto.aviso_gasto_mensual_eur

@@ -14,11 +14,18 @@ from collections.abc import Callable, Sequence
 import httpx
 
 from opus_auspex.config import Politica
-from opus_auspex.tools.fuentes import Atribucion, ErrorFuente, FuenteSpec, Oferta
+from opus_auspex.tools.fuentes import Atribucion, FuenteSpec, Oferta
+from opus_auspex.tools.fuentes._comun import (
+    exigir_allowlist,
+    extraer_lista_clave,
+    filtrar_ofertas,
+    formatear_rango_salario,
+    limpiar_texto,
+    pedir_json_fuente,
+)
 from opus_auspex.tools.fuentes._html import texto_de_html
+from opus_auspex.tools.http import crear_cliente_http
 from opus_auspex.tools.limite import LimitadorPorDominio, limitador_desde_politica
-from opus_auspex.tools.texto import sin_acentos
-from opus_auspex.tools.urls import dominio, dominio_permitido
 
 ID = "jobicy"
 URL_API = "https://jobicy.com/api/v2/remote-jobs"
@@ -39,21 +46,12 @@ def run(
 ) -> list[Oferta]:
     """Consulta Jobicy para España y Europa y devuelve ofertas normalizadas."""
     del conexion
-
-    if not dominio_permitido(
-        URL_API,
-        permitidos=politica.dominios_permitidos,
-        prohibidos=politica.dominios_prohibidos,
-    ):
-        raise ErrorFuente(
-            f"La fuente {ID!r} no puede consultar {URL_API}: su dominio no "
-            "está en la allowlist de config/fuentes.yaml"
-        )
+    exigir_allowlist(ID, URL_API, politica)
 
     geos = (ubicacion.strip().lower(),) if ubicacion and ubicacion.strip() else GEOS_DEFECTO
 
     cliente_propio = cliente is None
-    cliente_http = cliente or httpx.Client(
+    cliente_http = cliente or crear_cliente_http(
         timeout=politica.timeout_seg,
         headers={"User-Agent": politica.user_agent},
         follow_redirects=True,
@@ -64,44 +62,24 @@ def run(
     urls_vistas: set[str] = set()
     try:
         for geo in geos:
-            limitador.esperar_turno(dominio(URL_API))
-            try:
-                respuesta = cliente_http.get(URL_API, params={"count": 50, "geo": geo})
-            except httpx.HTTPError as exc:
-                raise ErrorFuente(
-                    f"La fuente {ID!r} no respondió al pedir {URL_API}: "
-                    f"{exc.__class__.__name__}: {exc}"
-                ) from exc
-
-            if respuesta.status_code != 200:
-                raise ErrorFuente(
-                    f"La fuente {ID!r} respondió HTTP {respuesta.status_code} en "
-                    f"{URL_API}; se esperaba 200"
-                )
-
-            try:
-                cuerpo = respuesta.json()
-            except ValueError as exc:
-                raise ErrorFuente(
-                    f"La fuente {ID!r} devolvió un JSON ilegible en {URL_API}: {exc}"
-                ) from exc
-
-            lista = cuerpo.get("jobs") if isinstance(cuerpo, dict) else None
-            if not isinstance(lista, list):
-                raise ErrorFuente(
-                    f"La fuente {ID!r} devolvió una respuesta inesperada: falta la lista 'jobs'"
-                )
-
-            for bruta in lista:
-                if not isinstance(bruta, dict):
-                    continue
+            cuerpo = pedir_json_fuente(
+                ID,
+                URL_API,
+                politica=politica,
+                params={"count": 50, "geo": geo},
+                cliente=cliente_http,
+                limitador=limitador,
+                esperar=esperar,
+                comprobar_allowlist=False,
+            )
+            for bruta in extraer_lista_clave(ID, cuerpo, "jobs"):
                 normalizada = _normalizar(bruta)
                 if normalizada is None or normalizada["url"] in urls_vistas:
                     continue
                 urls_vistas.add(normalizada["url"])
                 ofertas.append(normalizada)
 
-        return _filtrar(ofertas, palabras, ubicacion)
+        return filtrar_ofertas(ofertas, palabras, ubicacion)
     finally:
         if cliente_propio:
             cliente_http.close()
@@ -109,65 +87,30 @@ def run(
 
 def _normalizar(bruta: dict) -> Oferta | None:
     """Convierte una oferta cruda de Jobicy al formato común de OpusAuspex."""
-    titulo = _limpiar(bruta.get("jobTitle"))
-    url = _limpiar(bruta.get("url"))
+    titulo = limpiar_texto(bruta.get("jobTitle"))
+    url = limpiar_texto(bruta.get("url"))
     if not titulo or not url:
         return None
 
-    pub = _limpiar(bruta.get("pubDate"))
+    pub = limpiar_texto(bruta.get("pubDate"))
     fecha_pub = pub[:10] if len(pub) >= 10 else pub
-
-    desc_html = _limpiar(bruta.get("jobDescription")) or _limpiar(bruta.get("jobExcerpt"))
+    desc_html = limpiar_texto(bruta.get("jobDescription")) or limpiar_texto(bruta.get("jobExcerpt"))
 
     return {
         "titulo": titulo,
-        "empresa": _limpiar(bruta.get("companyName")),
-        "ubicacion": _limpiar(bruta.get("jobGeo")) or "Europe",
+        "empresa": limpiar_texto(bruta.get("companyName")),
+        "ubicacion": limpiar_texto(bruta.get("jobGeo")) or "Europe",
         "modalidad": "Remoto",
         "url": url,
         "fecha_publicacion": fecha_pub,
         "descripcion": texto_de_html(desc_html),
-        "salario_texto": _salario(bruta),
+        "salario_texto": formatear_rango_salario(
+            bruta.get("salaryMin"),
+            bruta.get("salaryMax"),
+            limpiar_texto(bruta.get("salaryCurrency")) or "USD",
+        ),
         "fuente": ID,
     }
-
-
-def _salario(bruta: dict) -> str:
-    s_min = bruta.get("salaryMin")
-    s_max = bruta.get("salaryMax")
-    moneda = _limpiar(bruta.get("salaryCurrency")) or "USD"
-    if isinstance(s_min, (int, float)) and isinstance(s_max, (int, float)) and (s_min or s_max):
-        if int(s_min) == int(s_max):
-            return f"{int(s_min)} {moneda}"
-        return f"{int(s_min)}-{int(s_max)} {moneda}"
-    if isinstance(s_min, (int, float)) and s_min:
-        return f"Desde {int(s_min)} {moneda}"
-    if isinstance(s_max, (int, float)) and s_max:
-        return f"Hasta {int(s_max)} {moneda}"
-    return ""
-
-
-def _filtrar(
-    ofertas: list[Oferta], palabras: Sequence[str], ubicacion: str | None
-) -> list[Oferta]:
-    terminos = [sin_acentos(p).lower() for p in palabras if p.strip()]
-    sitio = sin_acentos(ubicacion).lower().strip() if ubicacion else None
-    resultado: list[Oferta] = []
-    for oferta in ofertas:
-        if sitio and sitio not in sin_acentos(oferta["ubicacion"]).lower():
-            continue
-        if terminos:
-            buscable = sin_acentos(
-                " ".join((oferta["titulo"], oferta["descripcion"], oferta["empresa"]))
-            ).lower()
-            if not any(t in buscable for t in terminos):
-                continue
-        resultado.append(oferta)
-    return resultado
-
-
-def _limpiar(valor: object) -> str:
-    return " ".join(valor.split()) if isinstance(valor, str) else ""
 
 
 SPEC = FuenteSpec(

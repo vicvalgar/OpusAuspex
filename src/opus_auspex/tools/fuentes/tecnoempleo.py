@@ -106,6 +106,7 @@ from opus_auspex.config import (
 from opus_auspex.ofertas.filtro import clasificar, leer_fecha
 from opus_auspex.tools import robots
 from opus_auspex.tools.fuentes import Atribucion, ErrorFuente, FuenteSpec, Oferta
+from opus_auspex.tools.http import crear_cliente_http
 from opus_auspex.tools.limite import LimitadorPorDominio, limitador_desde_politica
 from opus_auspex.tools.texto import sin_acentos
 from opus_auspex.tools.urls import dominio, dominio_permitido
@@ -219,7 +220,7 @@ def run(
         ) from exc
 
     cliente_propio = cliente is None
-    cliente_http = cliente or httpx.Client(
+    cliente_http = cliente or crear_cliente_http(
         timeout=politica.timeout_seg,
         headers={"User-Agent": politica.user_agent},
         follow_redirects=True,

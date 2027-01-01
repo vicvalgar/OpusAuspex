@@ -31,6 +31,7 @@ import httpx
 
 from opus_auspex.config import Criterios, Politica, cargar_criterios, cargar_fuentes
 from opus_auspex.ofertas.distancia import marca_distancia
+from opus_auspex.tools.http import crear_cliente_http
 from opus_auspex.tools.limite import LimitadorPorDominio, limitador_desde_politica
 from opus_auspex.tools.texto import sin_acentos
 
@@ -342,7 +343,7 @@ def _validar_dominio_permitido(dominio: str, politica: Politica) -> None:
 
 
 def _crear_cliente(politica: Politica) -> httpx.Client:
-    return httpx.Client(
+    return crear_cliente_http(
         timeout=float(politica.timeout_seg),
         headers={
             "User-Agent": politica.user_agent,
@@ -367,6 +368,40 @@ def es_consulta_solo_ciudad(consulta: str) -> bool:
     return bool(_RE_SOLO_CIUDAD_PURA.match(limpia))
 
 
+_RE_PAR_CIUDAD = re.compile(r"\s*\(([^()]{2,40})\)\s*")
+_RE_ABREV_CALLE_BARRA = re.compile(r"\bC\s*/\s*", re.IGNORECASE)
+_RE_ABREV_CALLE_PUNTO = re.compile(r"\bC\.\s+(?=[A-ZÁÉÍÓÚÑ])")
+_RE_ABREV_AV_BARRA = re.compile(r"\bAv(?:da)?\s*/\s*", re.IGNORECASE)
+_RE_ABREV_AV_PUNTO = re.compile(r"\bAv(?:da)?\.\s*", re.IGNORECASE)
+_RE_ABREV_PZA = re.compile(r"\bPza\.\s*", re.IGNORECASE)
+_RE_ABREV_PASEO = re.compile(r"\bP[º°]\.?\s+")
+_RE_ABREV_CTRA = re.compile(r"\bCtra\.\s*", re.IGNORECASE)
+_RE_ABREV_POL_IND = re.compile(r"\bPol\.\s*Ind\.\s*", re.IGNORECASE)
+_RE_EDIF_CORTO = re.compile(r",\s*\bEd(?:if)?\.\s*[^,]{1,35}", re.IGNORECASE)
+_RE_EDIFICIO = re.compile(r",\s*\bEdificio\s+[^,]{1,35}", re.IGNORECASE)
+_RE_PISO_PLANTA = re.compile(
+    r",?\s*\b(?:Planta|Piso|Oficina|Of\.?|Despacho|Local|Floor|Suite|Tower|Torre|Portal|Bloque|Esc(?:alera)?\.?|Pta\.?|Puerta|Bajo|Mod\.?|M[oó]dulo|Nave)\s*[A-Za-z0-9º°.\-]*",
+    re.IGNORECASE,
+)
+_RE_PORTAL_ORD = re.compile(r"(\b\d{1,4})\s+\d{1,2}\s*[º°ª]\s*[A-Za-z]?\.?")
+_RE_PORTAL_COMA_LETRA = re.compile(r"(\b\d{1,4})\s*,\s*\d{1,2}\s*[A-Za-z]\b")
+_RE_PORTAL_COMA_ORD = re.compile(r"(\b\d{1,4})\s*,\s*[º°ª]\s*[A-Za-z]?\b")
+_RE_COMA_ESP = re.compile(r"\s*,\s*")
+_RE_COMA_DUP = re.compile(r"(?:,\s*){2,}")
+_RE_ESP_MULT = re.compile(r"\s+")
+_RE_CP_QUITAR = re.compile(r",?\s*\b(?:0[1-9]|[1-4]\d|5[0-2])\d{3}\b\s*,?")
+_RE_DIGITO = re.compile(r"\d")
+_RE_PALABRA_4 = re.compile(r"[a-zA-ZÁÉÍÓÚÑáéíóúñ]{4,}")
+_RE_CIUDAD_CONOCIDA = re.compile(
+    r"\b(?:Sevilla|Camas|Mairena|Bormujos|Tomares|Gines|Dos Hermanas|Alcal[aá]|La Rinconada|Huelva|C[aá]diz|C[oó]rdoba|Madrid|Barcelona)\b",
+    re.IGNORECASE,
+)
+_RE_NUM_PORTAL = re.compile(r"\b\d{1,4}\b")
+_RE_CP_41 = re.compile(r"\b41\d{3}\b")
+_RE_TOKEN_SLUG = re.compile(r"[^a-z0-9]+")
+_RE_PROV_URL = re.compile(r"_(\d{2})\.html$")
+
+
 def normalizar_direccion_osm(direccion: str) -> str:
     """Normaliza una dirección española para mejorar el acierto en Nominatim.
 
@@ -380,33 +415,28 @@ def normalizar_direccion_osm(direccion: str) -> str:
     txt = _RE_CORTE_FINAL_DIR.sub("", txt).strip()
     txt = txt.replace("–", ", ").replace("—", ", ")
     # "(Sevilla)" -> ", Sevilla"
-    txt = re.sub(r"\s*\(([^()]{2,40})\)\s*", r", \1 ", txt)
+    txt = _RE_PAR_CIUDAD.sub(r", \1 ", txt)
     # Abreviaturas de vía habituales en avisos legales y directorios.
-    txt = re.sub(r"\bC\s*/\s*", "Calle ", txt, flags=re.IGNORECASE)
-    txt = re.sub(r"\bC\.\s+(?=[A-ZÁÉÍÓÚÑ])", "Calle ", txt)
-    txt = re.sub(r"\bAv(?:da)?\s*/\s*", "Avenida ", txt, flags=re.IGNORECASE)
-    txt = re.sub(r"\bAv(?:da)?\.\s*", "Avenida ", txt, flags=re.IGNORECASE)
-    txt = re.sub(r"\bPza\.\s*", "Plaza ", txt, flags=re.IGNORECASE)
-    txt = re.sub(r"\bP[º°]\.?\s+", "Paseo ", txt)
-    txt = re.sub(r"\bCtra\.\s*", "Carretera ", txt, flags=re.IGNORECASE)
-    txt = re.sub(r"\bPol\.\s*Ind\.\s*", "Polígono Industrial ", txt, flags=re.IGNORECASE)
-    txt = re.sub(r",\s*\bEd(?:if)?\.\s*[^,]{1,35}", "", txt, flags=re.IGNORECASE)
-    txt = re.sub(r",\s*\bEdificio\s+[^,]{1,35}", "", txt, flags=re.IGNORECASE)
+    txt = _RE_ABREV_CALLE_BARRA.sub("Calle ", txt)
+    txt = _RE_ABREV_CALLE_PUNTO.sub("Calle ", txt)
+    txt = _RE_ABREV_AV_BARRA.sub("Avenida ", txt)
+    txt = _RE_ABREV_AV_PUNTO.sub("Avenida ", txt)
+    txt = _RE_ABREV_PZA.sub("Plaza ", txt)
+    txt = _RE_ABREV_PASEO.sub("Paseo ", txt)
+    txt = _RE_ABREV_CTRA.sub("Carretera ", txt)
+    txt = _RE_ABREV_POL_IND.sub("Polígono Industrial ", txt)
+    txt = _RE_EDIF_CORTO.sub("", txt)
+    txt = _RE_EDIFICIO.sub("", txt)
     # Pisos, puertas, oficinas y plantas que hacen fallar a Nominatim.
-    txt = re.sub(
-        r",?\s*\b(?:Planta|Piso|Oficina|Of\.?|Despacho|Local|Floor|Suite|Tower|Torre|Portal|Bloque|Esc(?:alera)?\.?|Pta\.?|Puerta|Bajo|Mod\.?|M[oó]dulo|Nave)\s*[A-Za-z0-9º°.\-]*",
-        "",
-        txt,
-        flags=re.IGNORECASE,
-    )
+    txt = _RE_PISO_PLANTA.sub("", txt)
     # Número de portal seguido de piso/letra: "71 3º C." -> "71", "1, 1A" -> "1"
-    txt = re.sub(r"(\b\d{1,4})\s+\d{1,2}\s*[º°ª]\s*[A-Za-z]?\.?", r"\1", txt)
-    txt = re.sub(r"(\b\d{1,4})\s*,\s*\d{1,2}\s*[A-Za-z]\b", r"\1", txt)
-    txt = re.sub(r"(\b\d{1,4})\s*,\s*[º°ª]\s*[A-Za-z]?\b", r"\1", txt)
+    txt = _RE_PORTAL_ORD.sub(r"\1", txt)
+    txt = _RE_PORTAL_COMA_LETRA.sub(r"\1", txt)
+    txt = _RE_PORTAL_COMA_ORD.sub(r"\1", txt)
     # Puntuación y comas repetidas.
-    txt = re.sub(r"\s*,\s*", ", ", txt)
-    txt = re.sub(r"(?:,\s*){2,}", ", ", txt)
-    txt = re.sub(r"\s+", " ", txt).strip(" ,.;:-")
+    txt = _RE_COMA_ESP.sub(", ", txt)
+    txt = _RE_COMA_DUP.sub(", ", txt)
+    txt = _RE_ESP_MULT.sub(" ", txt).strip(" ,.;:-")
     # Deduplicar trozos contiguos idénticos.
     partes = [p.strip() for p in txt.split(",") if p.strip()]
     unicas: list[str] = []
@@ -423,9 +453,9 @@ def variantes_direccion_osm(direccion: str) -> list[str]:
         return []
     salida = [norm]
     # Variante sin CP si la completa lleva CP (a veces OSM difiere en el distrito postal).
-    sin_cp = re.sub(r",?\s*\b(?:0[1-9]|[1-4]\d|5[0-2])\d{3}\b\s*,?", ", ", norm)
-    sin_cp = re.sub(r"\s*,\s*", ", ", sin_cp)
-    sin_cp = re.sub(r"(?:,\s*){2,}", ", ", sin_cp).strip(" ,")
+    sin_cp = _RE_CP_QUITAR.sub(", ", norm)
+    sin_cp = _RE_COMA_ESP.sub(", ", sin_cp)
+    sin_cp = _RE_COMA_DUP.sub(", ", sin_cp).strip(" ,")
     if sin_cp and sin_cp.casefold() != norm.casefold():
         salida.append(sin_cp)
     # Si contiene calle + número, una tercera opción con "vía número, ciudad, España".
@@ -462,7 +492,7 @@ def extraer_direcciones_de_texto(
         if not (_RE_TIENE_VIA.search(limpio) or _RE_CP_ESP.search(limpio)):
             return
         # Evitar falsos positivos como "Parque tecnológico de Andalucía lidera..."
-        if not (re.search(r"\d", limpio) or _RE_CP_ESP.search(limpio)):
+        if not (_RE_DIGITO.search(limpio) or _RE_CP_ESP.search(limpio)):
             return
         if any(c.casefold() == limpio.casefold() for c in candidatas):
             return
@@ -502,23 +532,19 @@ def extraer_direcciones_de_texto(
                 if len(sig) <= 45 and _RE_CP_ESP.search(sig):
                     val = f"{val}, {sig}"
                     if (
-                        not re.search(r"[a-zA-ZÁÉÍÓÚÑáéíóúñ]{4,}", sig)
+                        not _RE_PALABRA_4.search(sig)
                         and i + 2 < len(lineas)
                         and len(lineas[i + 2].strip()) <= 30
                     ):
                         val = f"{val}, {lineas[i + 2].strip()}"
-            if _RE_CP_ESP.search(val) or re.search(
-                r"\b(?:Sevilla|Camas|Mairena|Bormujos|Tomares|Gines|Dos Hermanas|Alcal[aá]|La Rinconada|Huelva|C[aá]diz|C[oó]rdoba|Madrid|Barcelona)\b",
-                val,
-                re.IGNORECASE,
-            ):
+            if _RE_CP_ESP.search(val) or _RE_CIUDAD_CONOCIDA.search(val):
                 _considerar(val)
 
     if not candidatas:
         return []
 
     ciudad_norm = sin_acentos(ciudad_pista or "").lower()
-    cp_prefijo = "41" if "sevilla" in ciudad_norm or "aljarafe" in ciudad_norm or "camas" in ciudad_norm or "aeropolis" in ciudad_norm else ""
+    cp_41 = "sevilla" in ciudad_norm or "aljarafe" in ciudad_norm or "camas" in ciudad_norm or "aeropolis" in ciudad_norm
 
     def _puntuar(dir_txt: str) -> tuple[int, int, int, int]:
         d_low = sin_acentos(dir_txt).lower()
@@ -527,11 +553,11 @@ def extraer_direcciones_de_texto(
             token_ciudad = ciudad_norm.split(",")[0].strip()
             if token_ciudad and token_ciudad in d_low:
                 coincide_ciudad = 1
-            elif cp_prefijo and re.search(rf"\b{cp_prefijo}\d{{3}}\b", dir_txt):
+            elif cp_41 and _RE_CP_41.search(dir_txt):
                 coincide_ciudad = 1
         tiene_cp = 1 if _RE_CP_ESP.search(dir_txt) else 0
         tiene_via = 1 if _RE_TIENE_VIA.search(dir_txt) else 0
-        tiene_num = 1 if re.search(r"\b\d{1,4}\b", dir_txt) else 0
+        tiene_num = 1 if _RE_NUM_PORTAL.search(dir_txt) else 0
         return (coincide_ciudad, tiene_cp, tiene_via, tiene_num)
 
     candidatas.sort(key=_puntuar, reverse=True)
@@ -560,7 +586,7 @@ def buscar_direcciones_en_cache(
         dominio_base = host
 
     tokens_nombre = [
-        t for t in re.split(r"[^a-z0-9]+", sin_acentos(empresa_nombre).lower()) if len(t) >= 4
+        t for t in _RE_TOKEN_SLUG.split(sin_acentos(empresa_nombre).lower()) if len(t) >= 4
     ]
     slug_nombre = "-".join(tokens_nombre[:2]) if tokens_nombre else ""
 
@@ -620,7 +646,7 @@ def buscar_direcciones_en_cache(
         url = str(fila["url"])
         url_low = url.lower()
         es_propia = bool(dominio_base and dominio_base in url_low)
-        m_prov = re.search(r"_(\d{2})\.html$", url_low)
+        m_prov = _RE_PROV_URL.search(url_low)
         coincide_prov_url = bool(
             m_prov and token_ciudad and _PROVINCIAS_CODIGO_URL.get(m_prov.group(1)) == token_ciudad
         )

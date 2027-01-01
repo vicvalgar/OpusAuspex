@@ -245,11 +245,15 @@ class VistaEjecuciones:
 
 def gasto_del_mes(base: sqlite3.Connection, *, hoy: date) -> float:
     """Devuelve la suma de `coste_estimado_eur` en el mes de `hoy` (`YYYY-MM`)."""
-    prefijo = hoy.strftime("%Y-%m")
+    inicio_mes = f"{hoy.year:04d}-{hoy.month:02d}-01"
+    if hoy.month == 12:
+        siguiente_mes = f"{hoy.year + 1:04d}-01-01"
+    else:
+        siguiente_mes = f"{hoy.year:04d}-{hoy.month + 1:02d}-01"
     fila = base.execute(
         "SELECT COALESCE(SUM(coste_estimado_eur), 0.0) AS total "
-        "FROM ejecuciones WHERE substr(inicio, 1, 7) = ?",
-        (prefijo,),
+        "FROM ejecuciones WHERE inicio >= ? AND inicio < ?",
+        (inicio_mes, siguiente_mes),
     ).fetchone()
     return float(fila["total"]) if fila is not None else 0.0
 
@@ -315,31 +319,6 @@ def leer_ejecuciones(
     )
     mes_actual = hoy.strftime("%Y-%m")
 
-    totales = base.execute(
-        """
-        SELECT
-          COUNT(*) AS total,
-          COALESCE(SUM(CASE WHEN resultado = 'ok' THEN 1 ELSE 0 END), 0) AS ok,
-          COALESCE(SUM(CASE WHEN resultado = 'error' THEN 1 ELSE 0 END), 0) AS errores,
-          COALESCE(SUM(CASE WHEN resultado = 'tope_alcanzado' THEN 1 ELSE 0 END), 0) AS topes,
-          COALESCE(SUM(coste_estimado_eur), 0.0) AS coste_total
-        FROM ejecuciones
-        """
-    ).fetchone()
-    total = int(totales["total"])
-    ok = int(totales["ok"])
-    errores = int(totales["errores"])
-    topes = int(totales["topes"])
-    coste_total = float(totales["coste_total"])
-
-    gasto_mes = gasto_del_mes(base, hoy=hoy)
-    aviso = (
-        f"Gasto del mes en curso: {_euros(gasto_mes)} € "
-        f"(límite configurado: {_euros(limite_eur)} €)."
-        if limite_eur > 0 and gasto_mes >= limite_eur
-        else None
-    )
-
     filas_mes = base.execute(
         """
         SELECT
@@ -368,6 +347,18 @@ def leer_ejecuciones(
             coste_eur=float(f["coste_eur"]),
         )
         for f in filas_mes
+    )
+    total = sum(m.total for m in por_mes)
+    ok = sum(m.ok for m in por_mes)
+    errores = sum(m.errores for m in por_mes)
+    topes = sum(m.topes for m in por_mes)
+    coste_total = sum(m.coste_eur for m in por_mes)
+    gasto_mes = next((m.coste_eur for m in por_mes if m.mes == mes_actual), 0.0)
+    aviso = (
+        f"Gasto del mes en curso: {_euros(gasto_mes)} € "
+        f"(límite configurado: {_euros(limite_eur)} €)."
+        if limite_eur > 0 and gasto_mes >= limite_eur
+        else None
     )
 
     filas_tipo = base.execute(

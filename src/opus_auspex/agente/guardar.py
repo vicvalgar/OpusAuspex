@@ -483,6 +483,8 @@ def _insertar_fuentes(
     if not isinstance(datos, Mapping):
         return
 
+    filas_pendientes: list[tuple[str, str, str, str]] = []
+    urls_sin_estado: set[str] = set()
     for campo, dato in datos.items():
         if not isinstance(dato, Mapping):
             continue
@@ -499,28 +501,38 @@ def _insertar_fuentes(
             cita = fuente.get("cita")
             if not all(isinstance(valor, str) and valor.strip() for valor in (url, fecha, cita)):
                 continue
-            http_status = estados_por_url.get(url)
-            if http_status is None:
-                fila_cache = conexion.execute(
-                    "SELECT http_status FROM cache_paginas WHERE url = ? LIMIT 1",
-                    (url,),
-                ).fetchone()
-                if fila_cache is not None and fila_cache[0] is not None:
-                    http_status = int(fila_cache[0])
-            conexion.execute(
-                "INSERT INTO fuentes"
-                " (evaluacion_id, campo, url, fecha, cita, http_status,"
-                "  cita_encontrada, verificada)"
-                " VALUES (?, ?, ?, ?, ?, ?, 1, 1)",
-                (
-                    evaluacion_id,
-                    str(campo),
-                    url,
-                    fecha,
-                    cita,
-                    http_status,
-                ),
-            )
+            filas_pendientes.append((str(campo), url, fecha, cita))
+            if url not in estados_por_url:
+                urls_sin_estado.add(url)
+
+    estados_cache: dict[str, int] = {}
+    if urls_sin_estado:
+        lista_urls = list(urls_sin_estado)
+        marcas = ",".join("?" for _ in lista_urls)
+        for fila_cache in conexion.execute(
+            f"SELECT url, http_status FROM cache_paginas WHERE url IN ({marcas}) AND http_status IS NOT NULL",
+            lista_urls,
+        ):
+            estados_cache[str(fila_cache[0])] = int(fila_cache[1])
+
+    for campo, url, fecha, cita in filas_pendientes:
+        http_status = estados_por_url.get(url)
+        if http_status is None:
+            http_status = estados_cache.get(url)
+        conexion.execute(
+            "INSERT INTO fuentes"
+            " (evaluacion_id, campo, url, fecha, cita, http_status,"
+            "  cita_encontrada, verificada)"
+            " VALUES (?, ?, ?, ?, ?, ?, 1, 1)",
+            (
+                evaluacion_id,
+                campo,
+                url,
+                fecha,
+                cita,
+                http_status,
+            ),
+        )
 
 
 def registrar_fallo(

@@ -33,13 +33,11 @@ import csv
 import io
 from collections.abc import Mapping, Sequence
 from datetime import date
+from typing import TYPE_CHECKING
 
-from openpyxl import Workbook
-from openpyxl.cell.cell import Cell
-from openpyxl.formatting.rule import FormulaRule
-from openpyxl.styles import Font, PatternFill
-from openpyxl.utils import get_column_letter
-from openpyxl.worksheet.worksheet import Worksheet
+if TYPE_CHECKING:
+    from openpyxl.cell.cell import Cell
+    from openpyxl.worksheet.worksheet import Worksheet
 
 from .detalle import DetalleEmpresa
 from .ranking import NO_APLICA, NO_VERIFICADO, FilaRanking
@@ -233,6 +231,8 @@ def _fila_resumen(fila: FilaRanking) -> list[object]:
 
 def _ajustar_anchos(hoja: Worksheet, minimo: int = 10, maximo: int = 60) -> None:
     """Ancho de cada columna según su contenido, con tope para las citas largas."""
+    from openpyxl.utils import get_column_letter
+
     for columna in hoja.iter_cols():
         letra = get_column_letter(columna[0].column)
         largo = max(
@@ -247,12 +247,18 @@ def _marcar_enlace(celda: Cell, url: str) -> None:
     limpia = (url or "").strip()
     if not limpia.lower().startswith(("http://", "https://")):
         return
+    from openpyxl.styles import Font
+
     celda.hyperlink = limpia
     celda.font = Font(color=COLOR_ENLACE, underline="single")
 
 
 def _hoja_resumen(hoja: Worksheet, filas: Sequence[FilaRanking]) -> None:
     """Las 12 columnas del CSV, con cabecera fija, filtros y color por banda."""
+    from openpyxl.formatting.rule import FormulaRule
+    from openpyxl.styles import PatternFill
+    from openpyxl.utils import get_column_letter
+
     hoja.append(list(COLUMNAS))
     for fila in filas:
         hoja.append(_fila_resumen(fila))
@@ -292,6 +298,8 @@ def _hoja_desglose(
     detalles: Mapping[int, DetalleEmpresa],
 ) -> None:
     """Una fila por criterio y empresa, con su peso y lo que aporta a la nota."""
+    from openpyxl.utils import get_column_letter
+
     hoja.append(list(COLUMNAS_DESGLOSE))
     for fila in filas:
         detalle = detalles.get(fila.empresa_id)
@@ -352,6 +360,8 @@ def _hoja_fuentes(
     detalles: Mapping[int, DetalleEmpresa],
 ) -> None:
     """Una fila por fuente, con la URL clicable y la cita literal."""
+    from openpyxl.utils import get_column_letter
+
     hoja.append(list(COLUMNAS_FUENTES))
     for fila in filas:
         detalle = detalles.get(fila.empresa_id)
@@ -391,6 +401,8 @@ def generar_excel(
     empresa, su fila del `Resumen` sigue saliendo y las otras dos hojas dicen
     que no hay desglose o no tienen fuentes que mostrar: nunca se inventa una.
     """
+    from openpyxl import Workbook
+
     libro = Workbook()
     resumen = libro.active
     resumen.title = HOJA_RESUMEN

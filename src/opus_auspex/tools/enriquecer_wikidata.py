@@ -11,7 +11,7 @@ import json
 import sqlite3
 import time
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any
 from urllib.parse import quote_plus
 
@@ -20,7 +20,8 @@ import httpx
 from opus_auspex.agente.contexto import Pagina
 from opus_auspex.config import Politica
 from opus_auspex.entorno import leer_env
-from opus_auspex.tools.cache import ahora_utc, marca, vigente
+from opus_auspex.tools.cache import ahora_utc, guardar_texto_cache, leer_texto_cache
+from opus_auspex.tools.http import crear_cliente_http
 from opus_auspex.tools.limite import LimitadorPorDominio, limitador_desde_politica
 from opus_auspex.tools.texto import palabras
 from opus_auspex.tools.urls import UrlInvalida, dominio_empresa, dominio_permitido
@@ -58,44 +59,6 @@ def _norm_nombre(texto: str) -> str:
     while trozos and trozos[-1] in _SUFIJOS_WIKI:
         trozos.pop()
     return " ".join(trozos) or completo
-
-
-def _leer_cache(
-    conexion: sqlite3.Connection, url: str, momento: datetime, cache_dias: int
-) -> str | None:
-    fila = conexion.execute(
-        "SELECT descargado_en, texto FROM cache_paginas WHERE url = ?",
-        (url,),
-    ).fetchone()
-    if fila is None:
-        return None
-    if not vigente(str(fila["descargado_en"]), momento, timedelta(days=cache_dias)):
-        return None
-    return str(fila["texto"] or "")
-
-
-def _guardar_cache(
-    conexion: sqlite3.Connection,
-    url: str,
-    texto: str,
-    momento: datetime,
-    *,
-    content_type: str = "text/plain; charset=utf-8",
-) -> None:
-    datos = texto.encode("utf-8")
-    with conexion:
-        conexion.execute(
-            "INSERT INTO cache_paginas"
-            " (url, descargado_en, http_status, content_type, texto, bytes, paginas_candidatas)"
-            " VALUES (?, ?, 200, ?, ?, ?, '[]')"
-            " ON CONFLICT(url) DO UPDATE SET"
-            "  descargado_en = excluded.descargado_en,"
-            "  http_status = excluded.http_status,"
-            "  content_type = excluded.content_type,"
-            "  texto = excluded.texto,"
-            "  bytes = excluded.bytes",
-            (url, marca(momento), content_type, texto, len(datos)),
-        )
 
 
 def _extraer_anio(claim: dict[str, Any]) -> str:
@@ -271,7 +234,7 @@ def enriquecer_desde_wikidata(
     momento = ahora()
     lim = limitador or limitador_desde_politica(politica, esperar=esperar)
     propio = cliente is None
-    sesion = cliente or httpx.Client(
+    sesion = cliente or crear_cliente_http(
         timeout=politica.timeout_seg,
         headers={"User-Agent": ua, "Accept": "application/json"},
         follow_redirects=True,
@@ -279,7 +242,9 @@ def enriquecer_desde_wikidata(
 
     try:
         url_search_cache = f"{URL_SEARCH}?action=wbsearchentities&search={quote_plus(termino.lower())}&language=en"
-        crudo_busq = _leer_cache(conexion, url_search_cache, momento, politica.cache_dias)
+        crudo_busq = leer_texto_cache(
+            conexion, url_search_cache, momento, politica.cache_dias, ignorar_vacio=False
+        )
         if crudo_busq is None:
             lim.esperar_turno("www.wikidata.org")
             r_b = sesion.get(
@@ -296,7 +261,13 @@ def enriquecer_desde_wikidata(
             if r_b.status_code != 200:
                 return None, None, False, f"Wikidata respondió HTTP {r_b.status_code}"
             crudo_busq = r_b.text
-            _guardar_cache(conexion, url_search_cache, crudo_busq, momento, content_type="application/json")
+            guardar_texto_cache(
+                conexion,
+                url_search_cache,
+                crudo_busq,
+                momento,
+                content_type="application/json",
+            )
 
         try:
             hits = json.loads(crudo_busq).get("search", [])
@@ -308,7 +279,9 @@ def enriquecer_desde_wikidata(
             if not qid.startswith("Q"):
                 continue
             url_wiki = URL_WIKI.format(qid=qid)
-            cache_ent = _leer_cache(conexion, url_wiki, momento, politica.cache_dias)
+            cache_ent = leer_texto_cache(
+                conexion, url_wiki, momento, politica.cache_dias, ignorar_vacio=False
+            )
             if cache_ent is not None and cache_ent.startswith("Ficha oficial en Wikidata"):
                 tiene_multi = "Ingresos anuales registrados en Wikidata:" in cache_ent and "," in cache_ent.split("Ingresos anuales registrados en Wikidata:", 1)[1]
                 web_c = None
@@ -335,7 +308,7 @@ def enriquecer_desde_wikidata(
             if not _coincide_identidad(termino, web_conocida, entidad, web_wiki):
                 continue
             resumen, multi = _formatear_entidad(termino, qid, entidad, web_wiki)
-            _guardar_cache(conexion, url_wiki, resumen, momento)
+            guardar_texto_cache(conexion, url_wiki, resumen, momento)
             return Pagina(url=url_wiki, texto=resumen), web_wiki, multi, None
     except (httpx.HTTPError, ValueError) as exc:
         return None, None, False, f"Wikidata: {exc}"

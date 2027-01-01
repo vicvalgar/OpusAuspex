@@ -16,7 +16,7 @@ import json
 import sqlite3
 import time
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any
 
 import httpx
@@ -24,7 +24,8 @@ import httpx
 from opus_auspex.agente.contexto import Pagina
 from opus_auspex.config import Politica
 from opus_auspex.entorno import leer_env
-from opus_auspex.tools.cache import ahora_utc, marca, vigente
+from opus_auspex.tools.cache import ahora_utc, guardar_texto_cache, leer_texto_cache
+from opus_auspex.tools.http import crear_cliente_http
 from opus_auspex.tools.limite import LimitadorPorDominio, limitador_desde_politica
 from opus_auspex.tools.texto import palabras
 from opus_auspex.tools.urls import UrlInvalida, dominio_permitido
@@ -72,43 +73,7 @@ def normalizar_nombre_sec(nombre: str) -> str:
     return " ".join(trozos) or completo
 
 
-def _leer_cache(
-    conexion: sqlite3.Connection, url: str, momento: datetime, cache_dias: int
-) -> str | None:
-    fila = conexion.execute(
-        "SELECT descargado_en, texto FROM cache_paginas WHERE url = ?",
-        (url,),
-    ).fetchone()
-    if fila is None:
-        return None
-    if not vigente(str(fila["descargado_en"]), momento, timedelta(days=cache_dias)):
-        return None
-    texto = str(fila["texto"] or "").strip()
-    return texto or None
-
-
-def _guardar_cache(
-    conexion: sqlite3.Connection,
-    url: str,
-    texto: str,
-    momento: datetime,
-    *,
-    content_type: str = "text/plain; charset=utf-8",
-) -> None:
-    datos = texto.encode("utf-8")
-    with conexion:
-        conexion.execute(
-            "INSERT INTO cache_paginas"
-            " (url, descargado_en, http_status, content_type, texto, bytes, paginas_candidatas)"
-            " VALUES (?, ?, 200, ?, ?, ?, '[]')"
-            " ON CONFLICT(url) DO UPDATE SET"
-            "  descargado_en = excluded.descargado_en,"
-            "  http_status = excluded.http_status,"
-            "  content_type = excluded.content_type,"
-            "  texto = excluded.texto,"
-            "  bytes = excluded.bytes",
-            (url, marca(momento), content_type, texto, len(datos)),
-        )
+_INDICE_TICKERS_CACHE: tuple[int, str, dict[str, tuple[int, str, str]]] | None = None
 
 
 def _cargar_indice_tickers(
@@ -121,10 +86,11 @@ def _cargar_indice_tickers(
     limitador: LimitadorPorDominio,
 ) -> dict[str, tuple[int, str, str]]:
     """Devuelve `{nombre_normalizado: (cik, ticker, titulo_oficial)}`."""
-    crudo = _leer_cache(conexion, URL_TICKERS, momento, politica.cache_dias)
+    global _INDICE_TICKERS_CACHE
+    crudo = leer_texto_cache(conexion, URL_TICKERS, momento, politica.cache_dias)
     if crudo is None:
         propio = cliente is None
-        sesion = cliente or httpx.Client(
+        sesion = cliente or crear_cliente_http(
             timeout=politica.timeout_seg,
             headers={"User-Agent": ua, "Accept": "application/json"},
             follow_redirects=True,
@@ -135,7 +101,7 @@ def _cargar_indice_tickers(
             if resp.status_code != 200:
                 return {}
             crudo = resp.text
-            _guardar_cache(
+            guardar_texto_cache(
                 conexion,
                 URL_TICKERS,
                 crudo,
@@ -147,6 +113,14 @@ def _cargar_indice_tickers(
         finally:
             if propio:
                 sesion.close()
+
+    huella_len = len(crudo)
+    if (
+        _INDICE_TICKERS_CACHE is not None
+        and _INDICE_TICKERS_CACHE[0] == huella_len
+        and _INDICE_TICKERS_CACHE[1] == crudo
+    ):
+        return _INDICE_TICKERS_CACHE[2]
 
     try:
         datos = json.loads(crudo)
@@ -171,6 +145,7 @@ def _cargar_indice_tickers(
             indice[clave] = (int(cik_raw), ticker, titulo)
         except (TypeError, ValueError):
             continue
+    _INDICE_TICKERS_CACHE = (huella_len, crudo, indice)
     return indice
 
 
@@ -299,46 +274,56 @@ def enriquecer_desde_sec(
     momento = ahora()
     lim = limitador or limitador_desde_politica(politica, esperar=esperar)
 
-    indice = _cargar_indice_tickers(
-        conexion,
-        politica=politica,
-        ua=ua,
-        momento=momento,
-        cliente=cliente,
-        limitador=lim,
-    )
-    match = indice.get(clave_emp)
-    if match is None:
-        return None, None, False
-
-    cik_int, ticker, titulo_oficial = match
-    cik_str = str(cik_int).zfill(10)
-    url_facts = URL_COMPANYFACTS.format(cik=cik_str)
-
-    cacheado = _leer_cache(conexion, url_facts, momento, politica.cache_dias)
-    if cacheado is not None:
-        return Pagina(url=url_facts, texto=cacheado), None, "Ingresos anuales" in cacheado
-
     propio = cliente is None
-    sesion = cliente or httpx.Client(
-        timeout=politica.timeout_seg,
-        headers={"User-Agent": ua, "Accept": "application/json"},
-        follow_redirects=True,
-    )
+    sesion: httpx.Client | None = cliente
+
+    def _asegurar_sesion() -> httpx.Client:
+        nonlocal sesion
+        if sesion is None:
+            sesion = crear_cliente_http(
+                timeout=politica.timeout_seg,
+                headers={"User-Agent": ua, "Accept": "application/json"},
+                follow_redirects=True,
+            )
+        return sesion
+
     try:
-        lim.esperar_turno("data.sec.gov")
-        resp = sesion.get(url_facts, headers={"User-Agent": ua, "Accept": "application/json"})
-        if resp.status_code != 200:
-            return None, f"SEC EDGAR devolvió HTTP {resp.status_code} para CIK {cik_str}", False
-        payload = resp.json()
-    except (httpx.HTTPError, ValueError) as exc:
-        return None, f"SEC EDGAR ({cik_str}): {exc}", False
+        indice = _cargar_indice_tickers(
+            conexion,
+            politica=politica,
+            ua=ua,
+            momento=momento,
+            cliente=sesion,
+            limitador=lim,
+        )
+        match = indice.get(clave_emp)
+        if match is None:
+            return None, None, False
+
+        cik_int, ticker, titulo_oficial = match
+        cik_str = str(cik_int).zfill(10)
+        url_facts = URL_COMPANYFACTS.format(cik=cik_str)
+
+        cacheado = leer_texto_cache(conexion, url_facts, momento, politica.cache_dias)
+        if cacheado is not None:
+            return Pagina(url=url_facts, texto=cacheado), None, "Ingresos anuales" in cacheado
+
+        try:
+            lim.esperar_turno("data.sec.gov")
+            resp = _asegurar_sesion().get(
+                url_facts, headers={"User-Agent": ua, "Accept": "application/json"}
+            )
+            if resp.status_code != 200:
+                return None, f"SEC EDGAR devolvió HTTP {resp.status_code} para CIK {cik_str}", False
+            payload = resp.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            return None, f"SEC EDGAR ({cik_str}): {exc}", False
     finally:
-        if propio:
+        if propio and sesion is not None:
             sesion.close()
 
     resumen, multi_anio = _formatear_companyfacts(titulo_oficial, ticker, cik_str, payload)
     if not resumen:
         return None, None, False
-    _guardar_cache(conexion, url_facts, resumen, momento)
+    guardar_texto_cache(conexion, url_facts, resumen, momento)
     return Pagina(url=url_facts, texto=resumen), None, multi_anio

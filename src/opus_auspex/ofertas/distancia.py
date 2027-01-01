@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 
 from opus_auspex.config import Criterios, ZonaTiempo, clave_zona
 
@@ -91,19 +92,21 @@ class Medicion:
         return self.minutos is not None
 
 
-def _indice(criterios: Criterios) -> dict[str, ZonaTiempo]:
-    """Índice clave normalizada -> zona, con el nombre y todos los alias.
-
-    Se construye en cada llamada a propósito: la tabla tiene una docena de
-    entradas y así no hay estado compartido que invalidar cuando la
-    configuración cambia.
-    """
+@lru_cache(maxsize=16)
+def _indice_zonas_cacheado(
+    tiempos: tuple[ZonaTiempo, ...],
+) -> dict[str, ZonaTiempo]:
     indice: dict[str, ZonaTiempo] = {}
-    for zona in criterios.desplazamiento_tiempos:
+    for zona in tiempos:
         indice[clave_zona(zona.zona)] = zona
         for alias in zona.alias:
             indice[clave_zona(alias)] = zona
     return indice
+
+
+def _indice(criterios: Criterios) -> dict[str, ZonaTiempo]:
+    """Índice clave normalizada -> zona, cacheado sobre la tupla inmutable."""
+    return _indice_zonas_cacheado(criterios.desplazamiento_tiempos)
 
 
 def buscar_zona(localidad: str | None, *, criterios: Criterios) -> ZonaTiempo | None:
@@ -145,18 +148,19 @@ def buscar_zona(localidad: str | None, *, criterios: Criterios) -> ZonaTiempo | 
     return min(zonas_encontradas, key=lambda z: z.minutos)
 
 
-def _indice_provincias(criterios: Criterios) -> dict[str, str]:
-    """Índice clave normalizada -> provincia, con la grafía de la configuración.
-
-    Se construye en cada llamada, como el índice de zonas: la lista es
-    configuración y así no hay estado compartido que invalidar.
-    """
+@lru_cache(maxsize=16)
+def _indice_textos_cacheado(entradas: tuple[str, ...]) -> dict[str, str]:
     indice: dict[str, str] = {}
-    for provincia in criterios.desplazamiento_provincias:
-        clave = clave_zona(provincia)
+    for entrada in entradas:
+        clave = clave_zona(entrada)
         if clave:
-            indice[clave] = provincia
+            indice[clave] = entrada
     return indice
+
+
+def _indice_provincias(criterios: Criterios) -> dict[str, str]:
+    """Índice clave normalizada -> provincia, cacheado sobre la tupla inmutable."""
+    return _indice_textos_cacheado(criterios.desplazamiento_provincias)
 
 
 def provincia_conocida(localidad: str | None, *, criterios: Criterios) -> str | None:
@@ -189,6 +193,11 @@ def provincia_conocida(localidad: str | None, *, criterios: Criterios) -> str | 
     return encontradas[0]
 
 
+@lru_cache(maxsize=16)
+def _ambito_claves_cacheado(ambito: tuple[str, ...]) -> frozenset[str]:
+    return frozenset(clave for item in ambito if (clave := clave_zona(item)))
+
+
 def esta_en_ambito(provincia: str | None, *, criterios: Criterios) -> bool:
     """`True` si la provincia está en `desplazamiento.ambito` (S5).
 
@@ -198,21 +207,14 @@ def esta_en_ambito(provincia: str | None, *, criterios: Criterios) -> bool:
     """
     if not isinstance(provincia, str) or not provincia.strip():
         return False
-    clave = clave_zona(provincia)
-    return any(
-        clave_zona(del_ambito) == clave
-        for del_ambito in criterios.desplazamiento_ambito
+    return clave_zona(provincia) in _ambito_claves_cacheado(
+        criterios.desplazamiento_ambito
     )
 
 
 def _indice_fuera_de_alcance(criterios: Criterios) -> dict[str, str]:
     """Índice clave normalizada -> localidad extranjera, como el de provincias."""
-    indice: dict[str, str] = {}
-    for localidad in criterios.desplazamiento_fuera_de_alcance:
-        clave = clave_zona(localidad)
-        if clave:
-            indice[clave] = localidad
-    return indice
+    return _indice_textos_cacheado(criterios.desplazamiento_fuera_de_alcance)
 
 
 def localidad_fuera_de_alcance(

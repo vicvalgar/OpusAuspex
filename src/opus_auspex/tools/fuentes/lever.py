@@ -57,16 +57,20 @@ import re
 import sqlite3
 import time
 from collections.abc import Callable, Sequence
-from datetime import datetime, timezone
 
 import httpx
 
 from opus_auspex.config import Politica
 from opus_auspex.tools.fuentes import Atribucion, ErrorFuente, FuenteSpec, Oferta
+from opus_auspex.tools.fuentes._comun import (
+    a_texto,
+    fecha_iso_desde_epoch,
+    filtrar_ofertas,
+    pedir_json_fuente,
+    primer_texto,
+)
 from opus_auspex.tools.fuentes._html import texto_de_html
-from opus_auspex.tools.limite import LimitadorPorDominio, limitador_desde_politica
-from opus_auspex.tools.texto import sin_acentos
-from opus_auspex.tools.urls import dominio, dominio_permitido
+from opus_auspex.tools.limite import LimitadorPorDominio
 
 ID = "lever"
 
@@ -118,59 +122,22 @@ def run(
     JSON no necesita caché de página: aquí se ignora.
     """
     del conexion
-
     url = url_del_tablon(token)
-
-    if not dominio_permitido(
+    cuerpo = pedir_json_fuente(
+        ID,
         url,
-        permitidos=politica.dominios_permitidos,
-        prohibidos=politica.dominios_prohibidos,
-    ):
-        raise ErrorFuente(
-            f"La fuente {ID!r} no puede consultar {url}: su dominio no está en la "
-            "allowlist de config/fuentes.yaml"
-        )
-
-    cliente_propio = cliente is None
-    cliente_http = cliente or httpx.Client(
-        timeout=politica.timeout_seg,
-        headers={"User-Agent": politica.user_agent},
-        follow_redirects=True,
+        politica=politica,
+        params=PARAMETROS,
+        cliente=cliente,
+        limitador=limitador,
+        esperar=esperar,
     )
-    limitador = limitador or limitador_desde_politica(politica, esperar=esperar)
-
-    try:
-        limitador.esperar_turno(dominio(url))
-        try:
-            respuesta = cliente_http.get(url, params=PARAMETROS)
-        except httpx.HTTPError as exc:
-            raise ErrorFuente(
-                f"La fuente {ID!r} no respondió al pedir {url}: "
-                f"{exc.__class__.__name__}: {exc}"
-            ) from exc
-
-        if respuesta.status_code != 200:
-            raise ErrorFuente(
-                f"La fuente {ID!r} respondió HTTP {respuesta.status_code} en {url}; "
-                "se esperaba 200"
-            )
-
-        try:
-            cuerpo = respuesta.json()
-        except ValueError as exc:
-            raise ErrorFuente(
-                f"La fuente {ID!r} devolvió un JSON ilegible en {url}: {exc}"
-            ) from exc
-
-        ofertas = [
-            normalizada
-            for bruta in _lista_de_ofertas(cuerpo)
-            if (normalizada := _normalizar(bruta, empresa=empresa)) is not None
-        ]
-        return _filtrar(ofertas, palabras, ubicacion)
-    finally:
-        if cliente_propio:
-            cliente_http.close()
+    ofertas = [
+        normalizada
+        for bruta in _lista_de_ofertas(cuerpo)
+        if (normalizada := _normalizar(bruta, empresa=empresa)) is not None
+    ]
+    return filtrar_ofertas(ofertas, palabras, ubicacion)
 
 
 def url_del_tablon(token: str) -> str:
@@ -208,13 +175,8 @@ def _lista_de_ofertas(cuerpo: object) -> list[dict]:
 
 
 def _normalizar(bruta: dict, *, empresa: str) -> Oferta | None:
-    """Convierte una publicación cruda en la forma normalizada, o `None`.
-
-    Sin `url` o sin `titulo` la oferta se descarta: son los dos datos sin los
-    que no se puede ni abrir ni identificar la oferta, y no se rellenan con
-    suposiciones.
-    """
-    titulo = _texto(bruta, *CAMPOS["titulo"])
+    """Convierte una publicación cruda en la forma normalizada, o `None`."""
+    titulo = primer_texto(bruta, *CAMPOS["titulo"])
     url = _url_oferta(bruta)
     if not titulo or not url:
         return None
@@ -223,13 +185,9 @@ def _normalizar(bruta: dict, *, empresa: str) -> Oferta | None:
 
     return {
         "titulo": titulo,
-        # El nombre de la empresa no viene en la respuesta: lo aporta quien
-        # llama, que es quien ha resuelto el tablón de esa empresa.
-        "empresa": _texto(bruta, *CAMPOS["empresa"]) or " ".join(empresa.split()),
+        "empresa": primer_texto(bruta, *CAMPOS["empresa"]) or " ".join(empresa.split()),
         "ubicacion": ubicacion,
         "ubicaciones_adicionales": adicionales,
-        # El tablón no dice la modalidad (`commitment` es jornada): vacío es
-        # «no se sabe».
         "modalidad": "",
         "url": url,
         "fecha_publicacion": _fecha(bruta),
@@ -240,11 +198,7 @@ def _normalizar(bruta: dict, *, empresa: str) -> Oferta | None:
 
 
 def _url_oferta(bruta: dict) -> str:
-    """URL de la oferta, solo si la API la da como texto.
-
-    Un número o un objeto en `hostedUrl` no es una URL: aceptarlo dejaría en la
-    base un enlace que no lleva a ninguna parte.
-    """
+    """URL de la oferta, solo si la API la da como texto."""
     for clave in CAMPOS["url"]:
         valor = bruta.get(clave)
         if isinstance(valor, str) and valor.strip():
@@ -253,21 +207,15 @@ def _url_oferta(bruta: dict) -> str:
 
 
 def _ubicacion(bruta: dict) -> tuple[str, str]:
-    """Sede principal y las demás, a partir de `categories`.
-
-    `categories.location` es la que se compara con la ubicación buscada; las de
-    `categories.allLocations` que no sean esa no se tiran, se anotan en
-    `ubicaciones_adicionales` para que se sepa que la oferta tiene más de una
-    sede. Si `categories` no es un objeto, no se inventa ninguna.
-    """
+    """Sede principal y las demás, a partir de `categories`."""
     categorias = bruta.get("categories")
     if not isinstance(categorias, dict):
         return "", ""
 
-    principal = _texto(categorias, "location", "primaryLocation")
+    principal = primer_texto(categorias, "location", "primaryLocation")
     todas = categorias.get("allLocations")
     sedes = (
-        [texto for texto in (_a_texto(sede) for sede in todas) if texto]
+        [texto for texto in (a_texto(sede) for sede in todas) if texto]
         if isinstance(todas, list)
         else []
     )
@@ -281,75 +229,18 @@ def _ubicacion(bruta: dict) -> tuple[str, str]:
 def _fecha(bruta: dict) -> str:
     """Fecha de publicación: `createdAt` viene en milisegundos y se pasa a ISO."""
     for clave in CAMPOS["fecha_publicacion"]:
-        valor = bruta.get(clave)
-        if isinstance(valor, str) and valor.strip():
-            return " ".join(valor.split())
-        if isinstance(valor, bool) or not isinstance(valor, (int, float)):
-            continue
-        try:
-            momento = datetime.fromtimestamp(float(valor) / 1000, tz=timezone.utc)
-        except (OverflowError, OSError, ValueError):
-            continue
-        return momento.date().isoformat()
+        fecha = fecha_iso_desde_epoch(bruta.get(clave), milisegundos=True)
+        if fecha:
+            return fecha
     return ""
 
 
 def _descripcion(bruta: dict) -> str:
     """Descripción en texto: `descriptionPlain` ya lo es; `description` es HTML."""
-    plano = _a_texto(bruta.get("descriptionPlain"))
+    plano = a_texto(bruta.get("descriptionPlain"))
     if plano:
         return plano
-    return texto_de_html(_texto(bruta, "description", "descripcion"))
-
-
-def _texto(bruto: dict, *claves: str) -> str:
-    """Devuelve el primer valor no vacío de `claves`, ya convertido a texto."""
-    for clave in claves:
-        texto = _a_texto(bruto.get(clave))
-        if texto:
-            return texto
-    return ""
-
-
-def _a_texto(valor: object) -> str:
-    """Convierte un valor de la API en texto plano, sin inventar nada."""
-    if valor is None or isinstance(valor, bool):
-        return ""
-    if isinstance(valor, str):
-        return " ".join(valor.split())
-    if isinstance(valor, (int, float)):
-        return str(valor)
-    if isinstance(valor, list):
-        return ", ".join(texto for texto in (_a_texto(v) for v in valor) if texto)
-    return ""
-
-
-def _filtrar(
-    ofertas: list[Oferta], palabras: Sequence[str], ubicacion: str | None
-) -> list[Oferta]:
-    """Aplica los filtros de búsqueda en código, sin distinguir tildes.
-
-    `palabras` casa por **cualquiera** de los términos y no por todos: la lista
-    con la que busca el comando son las señales de datos de
-    `config/criterios.yaml`, pensadas para clasificar y no para consultar, y
-    exigirlas todas dejaría el tablón de una empresa en nada. La clasificación
-    fina la hace después `opus_auspex.ofertas.filtro`, que es determinista.
-    """
-    terminos = [sin_acentos(p).lower() for p in palabras if p.strip()]
-    sitio = sin_acentos(ubicacion).lower().strip() if ubicacion else None
-
-    resultado: list[Oferta] = []
-    for oferta in ofertas:
-        if sitio and sitio not in sin_acentos(oferta["ubicacion"]).lower():
-            continue
-        if terminos:
-            buscable = sin_acentos(
-                " ".join((oferta["titulo"], oferta["descripcion"], oferta["empresa"]))
-            ).lower()
-            if not any(termino in buscable for termino in terminos):
-                continue
-        resultado.append(oferta)
-    return resultado
+    return texto_de_html(primer_texto(bruta, "description", "descripcion"))
 
 
 SPEC = FuenteSpec(

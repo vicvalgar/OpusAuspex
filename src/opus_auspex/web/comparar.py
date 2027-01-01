@@ -174,7 +174,9 @@ def leer_comparacion(
     margen: float,
 ) -> VistaComparacion:
     """Construye la comparación para `ids_solicitados` o las mejores del ranking."""
-    ranking_filas = ranking_mod.leer_ranking(base, margen=margen)
+    ranking_filas = ranking_mod.leer_ranking(
+        base, margen=margen, incluir_ficha=False
+    )
     evaluadas = [
         f
         for f in ranking_filas
@@ -196,10 +198,11 @@ def leer_comparacion(
     else:
         ids_objetivo = list(ids_solicitados[:MAX_EMPRESAS])
 
+    detalles_por_id = detalle_mod.leer_detalles(base, ids_objetivo)
     empresas_cargadas: list[EmpresaComparada] = []
     seleccionados_validos: list[int] = []
     for eid in ids_objetivo:
-        det = detalle_mod.leer_detalle(base, eid)
+        det = detalles_por_id.get(eid)
         if det is None:
             continue
         seleccionados_validos.append(eid)

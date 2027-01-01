@@ -81,7 +81,9 @@ SQL_OFERTAS_QUE_CIERRAN = """
 SELECT o.empresa_id, e.nombre AS empresa, o.titulo, o.url, o.fecha_limite
 FROM ofertas AS o
 JOIN empresas AS e ON e.id = o.empresa_id
-WHERE date(o.fecha_limite) BETWEEN date(?) AND date(?)
+WHERE o.fecha_limite >= ?
+  AND o.fecha_limite <= ? || 'Z'
+  AND date(o.fecha_limite) BETWEEN date(?) AND date(?)
   AND (o.estado IS NULL OR o.estado = 'Activa')
   AND e.descartada = 0
 ORDER BY date(o.fecha_limite), e.nombre COLLATE NOCASE
@@ -325,7 +327,10 @@ def _abierta(candidatura: candidaturas_mod.CandidaturaDetalle) -> bool:
 
 
 def vencidos(
-    conexion: sqlite3.Connection, hoy: date | None = None
+    conexion: sqlite3.Connection,
+    hoy: date | None = None,
+    *,
+    candidaturas: Sequence[candidaturas_mod.CandidaturaDetalle] | None = None,
 ) -> list[Paso]:
     """Próximos pasos ya pasados, del más atrasado al menos.
 
@@ -333,8 +338,13 @@ def vencidos(
     nada que hacer con ella.
     """
     dia = _hoy(hoy)
+    filas = (
+        candidaturas
+        if candidaturas is not None
+        else candidaturas_mod.leer_candidaturas(conexion)
+    )
     pasos: list[Paso] = []
-    for candidatura in candidaturas_mod.leer_candidaturas(conexion):
+    for candidatura in filas:
         if not _abierta(candidatura):
             continue
         retraso = dias_desde(candidatura.fecha_proximo_paso, dia)
@@ -345,12 +355,20 @@ def vencidos(
 
 
 def proximos_pasos(
-    conexion: sqlite3.Connection, hoy: date | None = None
+    conexion: sqlite3.Connection,
+    hoy: date | None = None,
+    *,
+    candidaturas: Sequence[candidaturas_mod.CandidaturaDetalle] | None = None,
 ) -> list[Paso]:
     """Próximos pasos entre hoy y el final de la ventana, del más cercano al más lejano."""
     dia = _hoy(hoy)
+    filas = (
+        candidaturas
+        if candidaturas is not None
+        else candidaturas_mod.leer_candidaturas(conexion)
+    )
     pasos: list[Paso] = []
-    for candidatura in candidaturas_mod.leer_candidaturas(conexion):
+    for candidatura in filas:
         if not _abierta(candidatura):
             continue
         faltan = dias_hasta(candidatura.fecha_proximo_paso, dia)
@@ -361,7 +379,10 @@ def proximos_pasos(
 
 
 def sin_respuesta(
-    conexion: sqlite3.Connection, hoy: date | None = None
+    conexion: sqlite3.Connection,
+    hoy: date | None = None,
+    *,
+    candidaturas: Sequence[candidaturas_mod.CandidaturaDetalle] | None = None,
 ) -> list[Paso]:
     """Enviadas hace `DIAS_SIN_RESPUESTA` días o más y todavía sin contestación.
 
@@ -369,8 +390,13 @@ def sin_respuesta(
     `Sin respuesta` o `Descartada` ya ha tomado la decisión y no se le insiste.
     """
     dia = _hoy(hoy)
+    filas = (
+        candidaturas
+        if candidaturas is not None
+        else candidaturas_mod.leer_candidaturas(conexion)
+    )
     pasos: list[Paso] = []
-    for candidatura in candidaturas_mod.leer_candidaturas(conexion):
+    for candidatura in filas:
         if candidatura.estado != "Enviada":
             continue
         espera = dias_desde(candidatura.fecha_contacto, dia)
@@ -382,17 +408,22 @@ def sin_respuesta(
 
 def pendientes(
     conexion: sqlite3.Connection,
+    *,
+    candidaturas: Sequence[candidaturas_mod.CandidaturaDetalle] | None = None,
 ) -> list[candidaturas_mod.CandidaturaDetalle]:
     """Candidaturas abiertas, con lo que hay que atender antes primero."""
-    return [
-        candidatura
-        for candidatura in candidaturas_mod.leer_candidaturas(conexion)
-        if _abierta(candidatura)
-    ]
+    filas = (
+        candidaturas
+        if candidaturas is not None
+        else candidaturas_mod.leer_candidaturas(conexion)
+    )
+    return [candidatura for candidatura in filas if _abierta(candidatura)]
 
 
 def sin_proximo_paso(
     conexion: sqlite3.Connection,
+    *,
+    candidaturas: Sequence[candidaturas_mod.CandidaturaDetalle] | None = None,
 ) -> list[candidaturas_mod.CandidaturaDetalle]:
     """Candidaturas abiertas sin fecha de próximo paso.
 
@@ -401,7 +432,7 @@ def sin_proximo_paso(
     """
     return [
         candidatura
-        for candidatura in pendientes(conexion)
+        for candidatura in pendientes(conexion, candidaturas=candidaturas)
         if _dia(candidatura.fecha_proximo_paso) is None
     ]
 
@@ -416,9 +447,11 @@ def ofertas_que_cierran(
     """
     dia = _hoy(hoy)
     limite = dia + timedelta(days=DIAS_HORIZONTE)
+    inicio_iso = dia.isoformat()
+    fin_iso = limite.isoformat()
     ofertas: list[OfertaQueCierra] = []
     for fila in conexion.execute(
-        SQL_OFERTAS_QUE_CIERRAN, (dia.isoformat(), limite.isoformat())
+        SQL_OFERTAS_QUE_CIERRAN, (inicio_iso, fin_iso, inicio_iso, fin_iso)
     ):
         faltan = dias_hasta(fila["fecha_limite"], dia)
         if faltan is None:
@@ -443,14 +476,21 @@ def construir(
 ) -> InformeSemanal:
     """Todo el informe de una vez, con la misma fecha para todas las secciones."""
     dia = _hoy(hoy)
+    todas_candidaturas = candidaturas_mod.leer_candidaturas(conexion)
     return InformeSemanal(
         hoy=dia,
-        vencidos=tuple(vencidos(conexion, hoy=dia)),
-        proximos_pasos=tuple(proximos_pasos(conexion, hoy=dia)),
+        vencidos=tuple(vencidos(conexion, hoy=dia, candidaturas=todas_candidaturas)),
+        proximos_pasos=tuple(
+            proximos_pasos(conexion, hoy=dia, candidaturas=todas_candidaturas)
+        ),
         ofertas=tuple(ofertas_que_cierran(conexion, hoy=dia)),
-        pendientes=tuple(pendientes(conexion)),
-        sin_respuesta=tuple(sin_respuesta(conexion, hoy=dia)),
-        sin_proximo_paso=tuple(sin_proximo_paso(conexion)),
+        pendientes=tuple(pendientes(conexion, candidaturas=todas_candidaturas)),
+        sin_respuesta=tuple(
+            sin_respuesta(conexion, hoy=dia, candidaturas=todas_candidaturas)
+        ),
+        sin_proximo_paso=tuple(
+            sin_proximo_paso(conexion, candidaturas=todas_candidaturas)
+        ),
     )
 
 

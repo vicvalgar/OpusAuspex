@@ -173,9 +173,8 @@ def _agencia_en(nombre: str, agencias: Sequence[Agencia]) -> Agencia | None:
 def _senal_en(texto: str) -> str | None:
     """Primera señal de ocultamiento que aparece entera en el texto, o `None`."""
     rodeado = f" {texto} "
-    for senal in SENALES_OCULTAMIENTO:
-        clave = _clave(senal)
-        if clave and f" {clave} " in rodeado:
+    for senal, aguja in _SENALES_NORMALIZADAS:
+        if aguja in rodeado:
             return senal
     return None
 
@@ -188,6 +187,13 @@ def _clave(valor: object) -> str:
     una quinta normalización en el proyecto.
     """
     return clave_zona(valor) if isinstance(valor, str) else ""
+
+
+_SENALES_NORMALIZADAS: tuple[tuple[str, str], ...] = tuple(
+    (senal, f" {clave} ")
+    for senal in SENALES_OCULTAMIENTO
+    if (clave := _clave(senal))
+)
 
 
 def _limpio(valor: object) -> str:

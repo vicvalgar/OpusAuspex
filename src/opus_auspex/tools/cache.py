@@ -10,6 +10,7 @@ citable y no debe poder acabar en `fuentes.cita`.
 
 from __future__ import annotations
 
+import sqlite3
 from datetime import datetime, timedelta, timezone
 
 
@@ -41,3 +42,52 @@ def vigente(descargado_en: str, momento: datetime, ttl: timedelta) -> bool:
 
     edad = momento - descarga
     return timedelta(0) <= edad < ttl
+
+
+def leer_texto_cache(
+    conexion: sqlite3.Connection,
+    url: str,
+    momento: datetime,
+    cache_dias: int,
+    *,
+    ignorar_vacio: bool = True,
+) -> str | None:
+    """Lee un texto vigente de `cache_paginas`, o `None` si falta o caducó."""
+    fila = conexion.execute(
+        "SELECT descargado_en, texto FROM cache_paginas WHERE url = ?",
+        (url,),
+    ).fetchone()
+    if fila is None:
+        return None
+    if not vigente(str(fila["descargado_en"]), momento, timedelta(days=cache_dias)):
+        return None
+    texto = str(fila["texto"] or "")
+    if ignorar_vacio:
+        texto = texto.strip()
+        return texto or None
+    return texto
+
+
+def guardar_texto_cache(
+    conexion: sqlite3.Connection,
+    url: str,
+    texto: str,
+    momento: datetime,
+    *,
+    content_type: str = "text/plain; charset=utf-8",
+) -> None:
+    """Guarda o refresca un resumen/JSON citable en `cache_paginas`."""
+    datos = texto.encode("utf-8")
+    with conexion:
+        conexion.execute(
+            "INSERT INTO cache_paginas"
+            " (url, descargado_en, http_status, content_type, texto, bytes, paginas_candidatas)"
+            " VALUES (?, ?, 200, ?, ?, ?, '[]')"
+            " ON CONFLICT(url) DO UPDATE SET"
+            "  descargado_en = excluded.descargado_en,"
+            "  http_status = excluded.http_status,"
+            "  content_type = excluded.content_type,"
+            "  texto = excluded.texto,"
+            "  bytes = excluded.bytes",
+            (url, marca(momento), content_type, texto, len(datos)),
+        )

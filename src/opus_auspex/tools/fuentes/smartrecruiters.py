@@ -14,8 +14,12 @@ import httpx
 
 from opus_auspex.config import Politica
 from opus_auspex.tools.fuentes import Atribucion, ErrorFuente, FuenteSpec, Oferta
-from opus_auspex.tools.limite import LimitadorPorDominio, limitador_desde_politica
-from opus_auspex.tools.texto import sin_acentos
+from opus_auspex.tools.fuentes._comun import (
+    extraer_lista_clave,
+    filtrar_ofertas,
+    pedir_json_fuente,
+)
+from opus_auspex.tools.limite import LimitadorPorDominio
 
 ID = "smartrecruiters"
 URL_TABLON = "https://api.smartrecruiters.com/v1/companies/{token}/postings"
@@ -44,38 +48,19 @@ def run(
         raise ErrorFuente(f"Token de SmartRecruiters no válido: {limpio!r}")
 
     url = URL_TABLON.format(token=limpio)
-    propio = cliente is None
-    cliente_http = cliente or httpx.Client(
-        timeout=politica.timeout_seg,
-        headers={"User-Agent": politica.user_agent},
+    datos = pedir_json_fuente(
+        ID,
+        url,
+        politica=politica,
+        cliente=cliente,
+        limitador=limitador,
+        esperar=esperar,
+        comprobar_allowlist=False,
     )
-    lim = limitador or limitador_desde_politica(politica, esperar=esperar)
-    try:
-        lim.esperar_turno("api.smartrecruiters.com")
-        resp = cliente_http.get(url)
-    except httpx.HTTPError as exc:
-        raise ErrorFuente(f"No se pudo leer SmartRecruiters ({limpio}): {exc}") from exc
-    finally:
-        if propio:
-            cliente_http.close()
+    content = extraer_lista_clave(ID, datos, "content")
 
-    if resp.status_code != 200:
-        raise ErrorFuente(f"SmartRecruiters devolvió HTTP {resp.status_code} para {limpio}")
-    try:
-        datos = resp.json()
-    except ValueError as exc:
-        raise ErrorFuente(f"SmartRecruiters no devolvió JSON válido: {exc}") from exc
-
-    content = datos.get("content")
-    if not isinstance(content, list):
-        raise ErrorFuente("Respuesta de SmartRecruiters sin lista 'content'")
-
-    palabras_norm = [sin_acentos(p).lower() for p in palabras if p.strip()]
-    ubic_norm = sin_acentos(ubicacion).lower() if ubicacion and ubicacion.strip() else ""
     salida: list[Oferta] = []
     for item in content:
-        if not isinstance(item, dict):
-            continue
         titulo = str(item.get("name") or "").strip()
         job_id = str(item.get("id") or "").strip()
         if not titulo or not job_id:
@@ -84,25 +69,19 @@ def run(
         ciudad = str(loc_obj.get("city") or "").strip()
         pais = str(loc_obj.get("country") or "").strip()
         loc = ", ".join(p for p in (ciudad, pais) if p)
-        if palabras_norm and not any(p in sin_acentos(titulo).lower() for p in palabras_norm):
-            continue
-        if ubic_norm and ubic_norm not in sin_acentos(loc).lower():
-            continue
-        modalidad = "Remoto" if loc_obj.get("remote") is True else ""
-        job_url = f"https://jobs.smartrecruiters.com/{limpio}/{job_id}"
         salida.append(
             {
                 "titulo": titulo,
                 "empresa": empresa.strip() or str((item.get("company") or {}).get("name") or ""),
-                "url": job_url,
+                "url": f"https://jobs.smartrecruiters.com/{limpio}/{job_id}",
                 "ubicacion": loc,
                 "pais": pais,
-                "modalidad": modalidad,
+                "modalidad": "Remoto" if loc_obj.get("remote") is True else "",
                 "fecha_publicacion": str(item.get("releasedDate") or ""),
                 "fuente": ID,
             }
         )
-    return salida
+    return filtrar_ofertas(salida, palabras, ubicacion, solo_titulo=True)
 
 
 SPEC = FuenteSpec(

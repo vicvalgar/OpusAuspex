@@ -40,6 +40,7 @@ import re
 import sqlite3
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from functools import lru_cache
 from typing import Callable, Iterable
 from urllib.parse import urlsplit
 
@@ -318,6 +319,12 @@ def _descargar(
     return respuesta.status_code, contenido
 
 
+@lru_cache(maxsize=128)
+def _reglas_cacheadas(contenido: str) -> ReglasRobots:
+    """Parsea y compila un `robots.txt` una sola vez por contenido distinto."""
+    return ReglasRobots.desde_texto(contenido)
+
+
 def _decidir_con_robots(
     *, estado: int | None, contenido: str | None, url: str, politica: Politica
 ) -> DecisionRobots:
@@ -344,7 +351,7 @@ def _decidir_con_robots(
         )
 
     try:
-        permitido = ReglasRobots.desde_texto(contenido).permite(
+        permitido = _reglas_cacheadas(contenido).permite(
             url, politica.user_agent
         )
     except Exception:  # noqa: BLE001 - el intérprete no documenta sus errores

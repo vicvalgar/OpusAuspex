@@ -55,10 +55,15 @@ from typing import Any
 
 from opus_auspex.agente.bucle import CARACTERES_POR_TOKEN
 from opus_auspex.agente.modelo import ClienteModelo, ErrorModelo, Uso, extraer_json
-from opus_auspex.agente.presupuesto import Consumo, Presupuesto
+from opus_auspex.agente.presupuesto import (
+    Consumo,
+    Presupuesto,
+    coste_llamada,
+    registrar_ejecucion_auxiliar,
+)
 from opus_auspex.agente.validador import TIPOS_CON_CITA_OBLIGATORIA, normalizar
-from opus_auspex.config import ErrorConfiguracion, Precios, cargar_precios
-from opus_auspex.tools.cache import ahora_utc, marca
+from opus_auspex.config import Precios, cargar_precios
+from opus_auspex.tools.cache import ahora_utc
 
 __all__ = [
     "CRITERIO_REPUTACION",
@@ -369,12 +374,7 @@ def construir_contexto(
             if texto is None:
                 extracto = "(no se descargó el texto de esta URL)"
             else:
-                limite_ext = (
-                    MAX_CARACTERES_EXTRACTO_OFICIAL
-                    if any(dom in url.lower() for dom in _DOMINIOS_OFICIALES_EXTRACTO)
-                    else MAX_CARACTERES_POR_EXTRACTO
-                )
-                extracto = _extracto(texto, cita, limite_ext)
+                extracto = _extracto(texto, cita, _limite_extracto_url(url))
 
             bloque = (
                 f"### {url} (fecha {fecha})\n"
@@ -382,16 +382,9 @@ def construir_contexto(
                 f"- Cita de la ficha: {cita}\n"
                 f"- Extracto: {extracto}\n"
             )
-            if disponible is not None:
-                if disponible <= 0:
-                    lineas.append(
-                        "(Sin espacio para más extractos: se alcanzó el tope de "
-                        "caracteres del contexto.)\n"
-                    )
-                    return "\n".join(lineas)
-                bloque = bloque[:disponible]
-                disponible -= len(bloque)
-            lineas.append(bloque)
+            disponible, agotado = _anadir_bloque_contexto(lineas, bloque, disponible)
+            if agotado:
+                return "\n".join(lineas)
 
     subnotas = ficha.get("subnotas")
     rep = subnotas.get(CRITERIO_REPUTACION) if isinstance(subnotas, Mapping) else None
@@ -411,37 +404,50 @@ def construir_contexto(
             or ""
         )
         for url, texto in extras:
-            limite_ext = (
-                MAX_CARACTERES_EXTRACTO_OFICIAL
-                if any(dom in url.lower() for dom in _DOMINIOS_OFICIALES_EXTRACTO)
-                else MAX_CARACTERES_POR_EXTRACTO
-            )
-            extracto = _extracto(texto, motivo_ref[:80], limite_ext)
+            extracto = _extracto(texto, motivo_ref[:80], _limite_extracto_url(url))
             bloque = (
                 f"### {url} (contexto descargado no citado en `datos`)\n"
                 f"- Dato: exclusion/reputacion\n"
                 f"- Extracto: {extracto}\n"
             )
-            if disponible is not None:
-                if disponible <= 0:
-                    lineas.append(
-                        "(Sin espacio para más extractos: se alcanzó el tope de "
-                        "caracteres del contexto.)\n"
-                    )
-                    return "\n".join(lineas)
-                bloque = bloque[:disponible]
-                disponible -= len(bloque)
-            lineas.append(bloque)
+            disponible, agotado = _anadir_bloque_contexto(lineas, bloque, disponible)
+            if agotado:
+                return "\n".join(lineas)
 
     if len(lineas) == 2:
         lineas.append("(La ficha no cita ninguna fuente que revisar.)\n")
     return "\n".join(lineas)
 
 
+def _limite_extracto_url(url: str) -> int:
+    u = url.lower()
+    if any(dom in u for dom in _DOMINIOS_OFICIALES_EXTRACTO):
+        return MAX_CARACTERES_EXTRACTO_OFICIAL
+    return MAX_CARACTERES_POR_EXTRACTO
+
+
+def _anadir_bloque_contexto(
+    lineas: list[str], bloque: str, disponible: int | None
+) -> tuple[int | None, bool]:
+    """Añade `bloque` respetando `disponible`. Devuelve `(restante, agotado)`."""
+    if disponible is None:
+        lineas.append(bloque)
+        return None, False
+    if disponible <= 0:
+        lineas.append(
+            "(Sin espacio para más extractos: se alcanzó el tope de "
+            "caracteres del contexto.)\n"
+        )
+        return 0, True
+    recorte = bloque[:disponible]
+    lineas.append(recorte)
+    return disponible - len(recorte), False
+
+
 def _prioridad_url_reputacion(url: str, texto: str) -> int:
     """Ordena páginas descargadas poniendo primero fuentes oficiales/sanciones."""
     u = url.lower()
-    if any(dom in u for dom in ("boe.es", "cnmc.es", "aepd.es", "cnmv.es", "registradores.org")):
+    if any(dom in u for dom in _DOMINIOS_OFICIALES_EXTRACTO):
         return 0
     if any(
         dom in u
@@ -529,10 +535,7 @@ def _json(datos: Mapping[str, Any]) -> str:
 
 def _coste(precios: Precios, modelo: str, uso: Uso) -> float:
     """Coste de la llamada en euros, o 0 si el modelo no está tarifado."""
-    try:
-        return precios.coste_eur(modelo, uso.tokens_entrada, uso.tokens_salida)
-    except ErrorConfiguracion:
-        return 0.0
+    return coste_llamada(precios, modelo, uso.tokens_entrada, uso.tokens_salida)
 
 
 def _interpretar(
@@ -548,12 +551,6 @@ def _interpretar(
     Todo lo que no tenga la forma esperada se descarta con un aviso, no con una
     excepción: una respuesta a medias sigue siendo útil si trae la subnota.
     """
-    base = ResultadoSegundoPase(
-        respuesta_cruda=cruda,
-        modelo=modelo,
-        consumo=consumo,
-        coste_eur=coste,
-    )
     try:
         datos = extraer_json(cruda)
     except ValueError as exc:
@@ -674,45 +671,19 @@ def _registrar(
     prompt_hash: str,
     empresa_id: int | None,
 ) -> None:
-    """Escribe la ejecución del segundo pase y su interacción con el modelo.
-
-    Es una ejecución **distinta** de la del investigador (`tipo =
-    'verificacion'`), con su propio consumo: así el coste de cada fase se puede
-    sumar por separado y el segundo pase no se come el presupuesto del primero.
-    """
-    with conexion:
-        cursor = conexion.execute(
-            "INSERT INTO ejecuciones"
-            " (inicio, fin, tipo, empresa_id, modelo, tokens_entrada, tokens_salida,"
-            "  busquedas, paginas_leidas, coste_estimado_eur, resultado, error)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?)",
-            (
-                marca(inicio),
-                marca(fin),
-                TIPO_EJECUCION,
-                empresa_id,
-                resultado.modelo,
-                resultado.consumo.tokens_entrada,
-                resultado.consumo.tokens_salida,
-                resultado.coste_eur,
-                "ok" if resultado.ok else "error",
-                resultado.error,
-            ),
-        )
-        ejecucion_id = int(cursor.lastrowid or 0)
-        if resultado.respuesta_cruda is None:
-            return
-        conexion.execute(
-            "INSERT INTO interacciones_modelo"
-            " (ejecucion_id, rol, modelo, prompt_hash, respuesta_cruda, herramienta,"
-            "  url, http_status, creado_en)"
-            " VALUES (?, ?, ?, ?, ?, NULL, NULL, NULL, ?)",
-            (
-                ejecucion_id,
-                ROL_VERIFICADOR,
-                resultado.modelo,
-                prompt_hash,
-                resultado.respuesta_cruda,
-                marca(fin),
-            ),
-        )
+    """Escribe la ejecución del segundo pase y su interacción con el modelo."""
+    registrar_ejecucion_auxiliar(
+        conexion,
+        tipo=TIPO_EJECUCION,
+        rol=ROL_VERIFICADOR,
+        modelo=resultado.modelo,
+        consumo=resultado.consumo,
+        coste_eur=resultado.coste_eur,
+        ok=resultado.ok,
+        error=resultado.error,
+        respuesta_cruda=resultado.respuesta_cruda,
+        inicio=inicio,
+        fin=fin,
+        prompt_hash=prompt_hash,
+        empresa_id=empresa_id,
+    )

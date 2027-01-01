@@ -61,7 +61,8 @@ from opus_auspex.ofertas.distancia import (
     medir_distancia,
     provincia_conocida,
 )
-from opus_auspex.tools.texto import sin_acentos
+from functools import lru_cache
+from opus_auspex.tools.texto import normalizar_busqueda, sin_acentos
 
 __all__ = [
     "Clasificacion",
@@ -521,15 +522,42 @@ def _texto(valor: object) -> str:
 
 def _normalizar(texto: str) -> str:
     """Minúsculas, sin tildes y con un espacio: la forma en que se compara todo."""
-    sin_puntuacion = "".join(
-        caracter if caracter.isalnum() else " " for caracter in sin_acentos(texto).lower()
-    )
-    return " ".join(sin_puntuacion.split())
+    return normalizar_busqueda(texto)
 
 
 def _palabras(texto: str) -> list[str]:
     """Palabras del texto ya normalizado."""
-    return [palabra for palabra in _normalizar(texto).split() if palabra]
+    return _normalizar(texto).split()
+
+
+@lru_cache(maxsize=64)
+def _frases_normalizadas(frases: tuple[str, ...]) -> tuple[tuple[str, str], ...]:
+    return tuple((frase, f" {clave} ") for frase in frases if (clave := _normalizar(frase)))
+
+
+@lru_cache(maxsize=64)
+def _candidatos_normalizados(
+    candidatos: tuple[str, ...],
+) -> tuple[tuple[str, frozenset[str], int], ...]:
+    salida: list[tuple[str, frozenset[str], int]] = []
+    for candidato in candidatos:
+        exigidas = frozenset(_palabras(candidato)) - PARADAS
+        if exigidas:
+            salida.append((candidato, exigidas, len(exigidas)))
+    return tuple(salida)
+
+
+@lru_cache(maxsize=32)
+def _funciones_ordenadas(
+    funciones: tuple[str, ...],
+) -> tuple[tuple[int, str, str, str], ...]:
+    candidatas = [
+        (indice, funcion, clave, f" {clave} ")
+        for indice, funcion in enumerate(funciones)
+        if (clave := _normalizar(funcion))
+    ]
+    candidatas.sort(key=lambda c: (-len(c[2]), c[0]))
+    return tuple(candidatas)
 
 
 def _primero_que_aparece(texto_normalizado: str, frases: Sequence[str]) -> str | None:
@@ -540,9 +568,13 @@ def _primero_que_aparece(texto_normalizado: str, frases: Sequence[str]) -> str |
     motivo la cite como la lee la persona.
     """
     rodeado = f" {texto_normalizado} "
-    for frase in frases:
-        clave = _normalizar(frase)
-        if clave and f" {clave} " in rodeado:
+    pares = (
+        _frases_normalizadas(frases)
+        if isinstance(frases, tuple)
+        else [(f, f" {c} ") for f in frases if (c := _normalizar(f))]
+    )
+    for frase, aguja in pares:
+        if aguja in rodeado:
             return frase
     return None
 
@@ -555,14 +587,19 @@ def _mejor_que_aparece(texto_normalizado: str, frases: Sequence[str]) -> str | N
     la primera de la configuración, así que el resultado es determinista.
     """
     rodeado = f" {texto_normalizado} "
+    pares = (
+        _frases_normalizadas(frases)
+        if isinstance(frases, tuple)
+        else [(f, f" {c} ") for f in frases if (c := _normalizar(f))]
+    )
     mejor: str | None = None
     mejor_largo = 0
-    for frase in frases:
-        clave = _normalizar(frase)
-        if not clave or f" {clave} " not in rodeado:
+    for frase, aguja in pares:
+        if aguja not in rodeado:
             continue
-        if len(clave) > mejor_largo:
-            mejor, mejor_largo = frase, len(clave)
+        largo = len(aguja) - 2
+        if largo > mejor_largo:
+            mejor, mejor_largo = frase, largo
     return mejor
 
 
@@ -576,14 +613,16 @@ def _titulo_que_casa(titulo_normalizado: str, candidatos: Sequence[str]) -> str 
     configuración, así que el resultado no depende del azar.
     """
     palabras_titulo = set(_palabras(titulo_normalizado))
+    items = (
+        _candidatos_normalizados(candidatos)
+        if isinstance(candidatos, tuple)
+        else _candidatos_normalizados(tuple(candidatos))
+    )
     mejor: str | None = None
     mejor_peso = 0
-    for candidato in candidatos:
-        exigidas = set(_palabras(candidato)) - PARADAS
-        if not exigidas or not exigidas <= palabras_titulo:
-            continue
-        if len(exigidas) > mejor_peso:
-            mejor, mejor_peso = candidato, len(exigidas)
+    for candidato, exigidas, peso in items:
+        if peso > mejor_peso and exigidas <= palabras_titulo:
+            mejor, mejor_peso = candidato, peso
     return mejor
 
 
@@ -597,18 +636,13 @@ def _funciones_en(descripcion: str, funciones: Sequence[str], maximo: int = 2) -
         return []
 
     descripcion_normalizada = f" {_normalizar(descripcion)} "
-    candidatas = [
-        (indice, funcion, _normalizar(funcion))
-        for indice, funcion in enumerate(funciones)
-        if _normalizar(funcion)
-    ]
-    # De la más larga a la más corta: si la oferta dice "dashboards", se cita
-    # "dashboards" y no además "dashboard", que es la misma función.
-    candidatas.sort(key=lambda candidata: (-len(candidata[2]), candidata[0]))
+    candidatas = _funciones_ordenadas(
+        funciones if isinstance(funciones, tuple) else tuple(funciones)
+    )
 
     elegidas: list[tuple[int, str, str]] = []
-    for indice, funcion, clave in candidatas:
-        if f" {clave} " not in descripcion_normalizada:
+    for indice, funcion, clave, aguja in candidatas:
+        if aguja not in descripcion_normalizada:
             continue
         if any(clave in otra for _, _, otra in elegidas):
             continue
