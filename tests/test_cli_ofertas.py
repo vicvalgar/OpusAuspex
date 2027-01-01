@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import fields, replace
+from datetime import date, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -24,6 +25,9 @@ from opus_auspex.datos.db import conectar, preparar
 from opus_auspex.ofertas import ingesta
 from opus_auspex.ofertas.guardar import guardar_ofertas
 
+#: Fecha futura dinámica para evitar que las pruebas caduquen al cambiar de año.
+FECHA_LIMITE_FUTURA = (date.today() + timedelta(days=30)).isoformat()
+
 #: Oferta pegada a mano: la primera línea es el título y las `Clave: valor`
 #: rellenan los campos. Es la forma que documenta `opus_auspex.ofertas.ingesta`.
 OFERTA_VALIDA = (
@@ -32,7 +36,7 @@ OFERTA_VALIDA = (
     "\tUbicación: Sevilla\n"
     "\tModalidad: Presencial\n"
     "\tSalario: 900 EUR/mes\n"
-    "\tFecha límite: 2026-12-31\n"
+    f"\tFecha límite: {FECHA_LIMITE_FUTURA}\n"
     "\tBuscamos una persona en prácticas para hacer dashboards en Power BI."
 )
 
@@ -366,7 +370,7 @@ def oferta_guardada(**cambios: object) -> dict[str, object]:
         "ciudad": "Sevilla",
         "ubicacion": "Sevilla",
         "modalidad": "Presencial",
-        "fecha_limite": "2026-12-31",
+        "fecha_limite": FECHA_LIMITE_FUTURA,
         "estado": "Activa",
         "tipo_titulo": "Válido",
         "distancia_min": 20,
